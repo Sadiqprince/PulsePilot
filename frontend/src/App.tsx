@@ -21,36 +21,46 @@ export function App() {
   const [loadingProjects, setLoadingProjects] = useState(true);
   const [projectError, setProjectError] = useState<string | null>(null);
   const [backendStatus, setBackendStatus] = useState<"unknown" | "ok" | "down">("unknown");
-
-  const loadProjects = async () => {
-    setLoadingProjects(true);
-    setProjectError(null);
-    try {
-      const [health, list] = await Promise.all([api.health().catch(() => null), api.getProjects()]);
-      setBackendStatus(health?.status === "ok" ? "ok" : "down");
-      setProjects(list);
-      setSelectedProjectId((prev) => {
-        if (prev && list.some((p) => p.id === prev)) return prev;
-        return list[0]?.id ?? null;
-      });
-    } catch (e) {
-      setBackendStatus("down");
-      setProjectError(e instanceof Error ? e.message : "Failed to load projects.");
-      setProjects([]);
-    } finally {
-      setLoadingProjects(false);
-    }
-  };
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
-    void loadProjects();
-  }, []);
+    let cancelled = false;
+    (async () => {
+      try {
+        const [health, list] = await Promise.all([api.health().catch(() => null), api.getProjects()]);
+        if (cancelled) return;
+        setBackendStatus(health?.status === "ok" ? "ok" : "down");
+        setProjects(list);
+        setProjectError(null);
+        setSelectedProjectId((prev) => {
+          if (prev && list.some((p) => p.id === prev)) return prev;
+          return list[0]?.id ?? null;
+        });
+      } catch (e) {
+        if (cancelled) return;
+        setBackendStatus("down");
+        setProjectError(e instanceof Error ? e.message : "Failed to load projects.");
+        setProjects([]);
+      } finally {
+        if (!cancelled) setLoadingProjects(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadKey]);
 
   useEffect(() => {
     if (selectedProjectId) localStorage.setItem(PROJECT_KEY, String(selectedProjectId));
   }, [selectedProjectId]);
 
   const selectedProject = useMemo(() => projects.find((p) => p.id === selectedProjectId) || null, [projects, selectedProjectId]);
+
+  const retryProjects = () => {
+    setLoadingProjects(true);
+    setProjectError(null);
+    setReloadKey((k) => k + 1);
+  };
 
   return (
     <Routes>
@@ -73,7 +83,7 @@ export function App() {
               loadingProjects={loadingProjects}
               projectError={projectError}
               backendStatus={backendStatus}
-              onRetryProjects={loadProjects}
+              onRetryProjects={retryProjects}
             />
           }
         />

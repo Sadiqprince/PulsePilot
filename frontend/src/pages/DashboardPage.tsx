@@ -27,22 +27,22 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
   const [events, setEvents] = useState<HistoryEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const projectId = project?.id ?? null;
 
   useEffect(() => {
-    if (!project) {
-      setRepos([]); setSessions([]); setErrors([]); setEvents([]);
-      return;
-    }
+    if (!projectId) return;
     let cancelled = false;
-    const run = async () => {
+    (async () => {
       setLoading(true);
       setError(null);
       try {
         const [r, s, e, h] = await Promise.all([
-          api.getRepositories(project.id),
-          api.getSessions(project.id),
-          api.getErrors(project.id),
-          api.getHistory(project.id),
+          api.getRepositories(projectId),
+          api.getSessions(projectId),
+          api.getErrors(projectId),
+          api.getHistory(projectId),
         ]);
         if (cancelled) return;
         setRepos(r);
@@ -54,10 +54,11 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
       } finally {
         if (!cancelled) setLoading(false);
       }
+    })();
+    return () => {
+      cancelled = true;
     };
-    void run();
-    return () => { cancelled = true; };
-  }, [project?.id]);
+  }, [projectId, refreshKey]);
 
   if (loadingProjects) return <LoadingState label="Loading projects..." />;
   if (projectError) return <ErrorState message={projectError} onRetry={onRetryProjects} />;
@@ -70,32 +71,37 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
     );
   }
 
+  const repoCount = loading ? "—" : repos.length;
+  const sessionCount = loading ? "—" : sessions.length;
+  const diagnosisCount = loading ? "—" : errors.length;
+  const activityCount = loading ? "—" : events.length;
+
   return (
     <>
       {backendStatus === "down" ? (
         <ErrorState message="Backend is not reachable. Start the FastAPI server at the configured base URL, then retry." onRetry={onRetryProjects} />
       ) : null}
-      {error ? <ErrorState message={error} /> : null}
+      {error ? <ErrorState message={error} onRetry={() => setRefreshKey((k) => k + 1)} /> : null}
 
       <div className="grid-cards">
         <div className="card">
           <div className="stat-label">Repositories</div>
-          <div className="stat-value">{loading ? "—" : repos.length}</div>
+          <div className="stat-value">{repoCount}</div>
           <div className="stat-meta">Connected to this project</div>
         </div>
         <div className="card">
           <div className="stat-label">Coding sessions</div>
-          <div className="stat-value">{loading ? "—" : sessions.length}</div>
+          <div className="stat-value">{sessionCount}</div>
           <div className="stat-meta">Imported / recorded sessions</div>
         </div>
         <div className="card">
           <div className="stat-label">Diagnoses</div>
-          <div className="stat-value">{loading ? "—" : errors.length}</div>
+          <div className="stat-value">{diagnosisCount}</div>
           <div className="stat-meta">Saved diagnostic reports</div>
         </div>
         <div className="card">
           <div className="stat-label">Recent activity</div>
-          <div className="stat-value">{loading ? "—" : events.length}</div>
+          <div className="stat-value">{activityCount}</div>
           <div className="stat-meta">History events for this project</div>
         </div>
       </div>
