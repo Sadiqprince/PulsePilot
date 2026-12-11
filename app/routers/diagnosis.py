@@ -22,7 +22,7 @@ def to_dict(item):
 def diagnose(payload: DiagnoseRequest, db: Session = Depends(get_db)):
     if not db.get(Project, payload.project_id):
         raise HTTPException(status_code=404, detail="Project not found")
-    result = run_diagnosis(payload)
+    result = run_diagnosis(payload, db=db)
     item = DiagnosticReport(
         project_id=payload.project_id, error_message=payload.error_message,
         likely_cause=result.likely_cause, confidence=result.confidence,

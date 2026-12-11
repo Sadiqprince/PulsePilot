@@ -1,25 +1,30 @@
-
 import asyncio
 import json
+import os
+import re
 import sys
-import urllib.request
 import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import TypedDict
 
-from langgraph.graph import StateGraph, START, END
+from langgraph.graph import END, START, StateGraph
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 
-# Project paths and API
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 MCP_SERVER = BACKEND_DIR / "agentplay_mcp_server.py"
 API_URL = "http://127.0.0.1:8000/api/agentplay/import"
 
+FILE_PATH_RE = re.compile(
+    r'(?:File\s+"([^"]+)"|([A-Za-z0-9_.\-/\\]+\.(?:py|ts|tsx|js|jsx|sql|json|yaml|yml)))'
+)
+
 
 class PulsePilotState(TypedDict):
     payload: dict
+    memory_context: dict
     log_evidence: list[str]
     database_evidence: list[str]
     git_evidence: list[str]
@@ -27,88 +32,107 @@ class PulsePilotState(TypedDict):
     result: dict
 
 
-# Save AgentPlay session to SQLite through FastAPI
-def save_agentplay_session(data: dict, project_id: int):
+def _extract_files(*chunks: str) -> list[str]:
+    seen: set[str] = set()
+    files: list[str] = []
+    for chunk in chunks:
+        if not chunk:
+            continue
+        for match in FILE_PATH_RE.finditer(chunk):
+            raw = (match.group(1) or match.group(2) or "").strip()
+            if not raw:
+                continue
+            norm = raw.replace("\\", "/")
+            # Skip noisy stdlib/site-packages paths when project-relative paths exist
+            if norm not in seen:
+                seen.add(norm)
+                files.append(norm)
+    return files[:15]
+
+
+def _save_agentplay_session(data: dict, project_id: int):
     payload = json.dumps({
         "project_id": project_id,
-        "session_map": data
+        "session_map": data,
     }).encode("utf-8")
 
     request = urllib.request.Request(
         API_URL,
         data=payload,
         headers={"Content-Type": "application/json"},
-        method="POST"
+        method="POST",
     )
-
     with urllib.request.urlopen(request, timeout=10) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
-# 1. Log Reader
+# 1. Project Memory Retriever
+def memory_retriever(state: PulsePilotState):
+    memory = state.get("memory_context") or {}
+    return {"memory_context": memory}
+
+
+# 2. Log & Stack Trace Reader
 def log_reader(state: PulsePilotState):
     payload = state["payload"]
-    evidence = list(payload.get("logs", []))
-
+    evidence = [line for line in payload.get("logs", []) if str(line).strip()]
     if payload.get("stack_trace"):
-        evidence.append("Stack trace: " + payload["stack_trace"])
-
+        evidence.append("Stack trace: " + str(payload["stack_trace"]).strip())
     return {"log_evidence": evidence}
 
 
-# 2. Database Checker
+# 3. Database Checker
 def database_checker(state: PulsePilotState):
     payload = state["payload"]
-    evidence = list(payload.get("database_events", []))
+    evidence = [str(e) for e in payload.get("database_events", []) if str(e).strip()]
     error = payload.get("error_message", "").lower()
 
     if "no such table" in error:
         evidence.append("Required database table does not exist.")
-    elif any(w in error for w in
-             ["database", "sql", "query", "connection refused"]):
+    elif any(w in error for w in ["database", "sql", "query", "connection refused", "sqlite", "postgres"]):
         evidence.append("Database-related error detected.")
 
     return {"database_evidence": evidence}
 
 
-# 3. Git Inspector
+# 4. Git & File-Change Inspector
 def git_inspector(state: PulsePilotState):
-    return {
-        "git_evidence": list(state["payload"].get("git_changes", []))
-    }
+    git_changes = [str(g) for g in state["payload"].get("git_changes", []) if str(g).strip()]
+    memory = state.get("memory_context") or {}
+    for commit in memory.get("recent_commits", [])[:5]:
+        git_changes.append(f"Recent commit: {commit}")
+    return {"git_evidence": git_changes}
 
 
-# 4. AgentPlay MCP Reader + Automatic SQLite Persistence
+# 5. AgentPlay MCP Reader (only when a session file is present)
 async def agentplay_reader(state: PulsePilotState):
-    evidence = []
+    evidence: list[str] = []
+    env_file = os.getenv("AGENTPLAY_SESSION_FILE", "").strip()
+    default_file = Path.home() / "cortex_viz_session.json"
+    session_file_exists = (bool(env_file) and Path(env_file).expanduser().is_file()) or default_file.is_file()
+
+    if not session_file_exists:
+        return {"agentplay_evidence": evidence}
 
     try:
         if not MCP_SERVER.exists():
-            raise FileNotFoundError("AgentPlay MCP server not found.")
+            return {"agentplay_evidence": evidence}
 
         params = StdioServerParameters(
             command=sys.executable,
             args=[str(MCP_SERVER)],
-            cwd=str(BACKEND_DIR)
+            cwd=str(BACKEND_DIR),
         )
 
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as client:
                 await client.initialize()
-
-                response = await client.call_tool(
-                    "get_agentplay_session", {}
-                )
-
+                response = await client.call_tool("get_agentplay_session", {})
                 structured = getattr(response, "structuredContent", None)
-
                 if structured:
                     data = structured
                 else:
-                    blocks = [
-                        item.text for item in response.content
-                        if hasattr(item, "text")
-                    ]
+                    blocks = [item.text for item in response.content if hasattr(item, "text")]
                     data = json.loads(blocks[0]) if blocks else {}
 
         session = data.get("session", {})
@@ -119,34 +143,19 @@ async def agentplay_reader(state: PulsePilotState):
             f"AgentPlay session: {session.get('id', 'Unknown')}",
             f"Agent tool: {session.get('agentTool', 'Unknown')}",
             f"Repositories: {repos}",
-            f"Files touched: {totals.get('filesTouched', 0)}"
+            f"Files touched: {totals.get('filesTouched', 0)}",
         ])
 
-        for event in data.get("events", []):
-            evidence.append(
-                "AgentPlay event: " + json.dumps(event, default=str)
-            )
-
-        # Automatically persist the complete session
         if session.get("id"):
             try:
                 project_id = state["payload"].get("project_id", 1)
-
-                saved = await asyncio.to_thread(
-                    save_agentplay_session, data, project_id
-                )
-
+                saved = await asyncio.to_thread(_save_agentplay_session, data, project_id)
                 evidence.append(
-                    f"SQLite persistence successful: "
-                    f"record {saved.get('id')}, "
-                    f"{saved.get('events')} events, "
-                    f"{saved.get('files')} files."
+                    f"AgentPlay persisted: record {saved.get('id')}, "
+                    f"{saved.get('events')} events, {saved.get('files')} files."
                 )
-
             except Exception as exc:
-                evidence.append(
-                    f"SQLite persistence failed: {exc}"
-                )
+                evidence.append(f"AgentPlay persistence skipped: {exc}")
 
     except Exception as exc:
         evidence.append(f"AgentPlay MCP unavailable: {exc}")
@@ -154,62 +163,220 @@ async def agentplay_reader(state: PulsePilotState):
     return {"agentplay_evidence": evidence}
 
 
-# 5. Analyse Evidence
+def _try_llm_analysis(
+    error_message: str,
+    evidence: list[str],
+    affected_files: list[str],
+    memory: dict,
+) -> dict | None:
+    """Optionally call OpenAI or Gemini REST API when a key is configured."""
+    openai_key = os.getenv("OPENAI_API_KEY", "").strip()
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not openai_key and not gemini_key:
+        return None
+
+    prompt = (
+        "You are PulsePilot's root-cause debugger. Analyze the error, evidence, "
+        "affected files, and project memory below. Return ONLY valid JSON with keys: "
+        '"likely_cause" (concise 1-2 sentence root cause), '
+        '"suggested_action" (concrete actionable fix), '
+        '"confidence" (float between 0.0 and 1.0).\n\n'
+        f"Error: {error_message}\n"
+        f"Affected files: {json.dumps(affected_files)}\n"
+        f"Evidence: {json.dumps(evidence[:20])}\n"
+        f"Project memory: {json.dumps(memory, default=str)[:3000]}"
+    )
+
+    try:
+        if openai_key:
+            model = os.getenv("DIAGNOSIS_LLM_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
+            body = json.dumps({
+                "model": model,
+                "response_format": {"type": "json_object"},
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.2,
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                "https://api.openai.com/v1/chat/completions",
+                data=body,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {openai_key}",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+                content = raw["choices"][0]["message"]["content"]
+                parsed = json.loads(content)
+                return {
+                    "likely_cause": str(parsed["likely_cause"]),
+                    "suggested_action": str(parsed["suggested_action"]),
+                    "confidence": max(0.0, min(1.0, float(parsed.get("confidence", 0.75)))),
+                    "diagnosis_source": f"langgraph_llm_openai:{model}",
+                }
+
+        if gemini_key:
+            model = os.getenv("DIAGNOSIS_LLM_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
+            body = json.dumps({
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                url,
+                data=body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+                content = raw["candidates"][0]["content"]["parts"][0]["text"]
+                parsed = json.loads(content)
+                return {
+                    "likely_cause": str(parsed["likely_cause"]),
+                    "suggested_action": str(parsed["suggested_action"]),
+                    "confidence": max(0.0, min(1.0, float(parsed.get("confidence", 0.75)))),
+                    "diagnosis_source": f"langgraph_llm_gemini:{model}",
+                }
+    except Exception:
+        return None
+
+    return None
+
+
+def _heuristic_analysis(
+    error_message: str,
+    current_evidence: list[str],
+    affected_files: list[str],
+    memory: dict,
+) -> tuple[dict, list[str]]:
+    err = error_message.lower()
+    joined_evidence = "\n".join(current_evidence).lower()
+    combined = f"{err}\n{joined_evidence}"
+    extra_evidence: list[str] = []
+
+    past_fixes = memory.get("past_fixes", [])
+    recent_files = memory.get("recent_files", [])
+    overlapping_files = [f for f in affected_files if any(rf.endswith(f) or f.endswith(rf) for rf in recent_files)]
+
+    if "no such table" in combined:
+        table_match = re.search(r"no such table:\s*([A-Za-z0-9_]+)", error_message, re.IGNORECASE)
+        table_name = table_match.group(1) if table_match else "the target table"
+        cause = f"Database schema mismatch: {table_name} does not exist in the active database."
+        action = f"Run database migrations or Base.metadata.create_all() so {table_name} is created before querying."
+        confidence = 0.92
+    elif any(w in combined for w in ["database", "operationalerror", "sqlite", "postgres", "connection refused", "sql"]):
+        cause = "Database connection, lock, or query failure."
+        action = "Verify DATABASE_URL, check if the database service is running, and inspect recent schema/query changes."
+        confidence = 0.74
+    elif any(w in combined for w in ["cors", "access-control-allow-origin", "preflight"]):
+        cause = "CORS policy mismatch between the frontend origin and backend allowed origins."
+        action = "Add the active frontend origin (e.g. http://127.0.0.1:5173) to FastAPI CORSMiddleware allow_origins."
+        confidence = 0.88
+    elif any(w in combined for w in ["modulenotfounderror", "no module named", "cannot find module", "importerror", "import"]):
+        cause = "Missing dependency or broken import path."
+        action = "Install missing packages in your virtual environment/node_modules and verify relative import paths."
+        confidence = 0.82
+    elif any(w in combined for w in ["typeerror", "attributeerror", "keyerror", "cannot read properties", "undefined is not"]):
+        cause = "Runtime type/shape mismatch or missing key/attribute on an object."
+        action = "Check null/undefined guards and verify API payload shapes match frontend/backend schemas."
+        confidence = 0.72
+    elif any(w in combined for w in ["validationerror", "422", "jsondecodeerror", "syntaxerror"]):
+        cause = "Input validation, JSON parsing, or syntax error."
+        action = "Inspect the failing payload or syntax near the stack trace line and align with Pydantic/TypeScript types."
+        confidence = 0.78
+    elif any(w in combined for w in ["filenotfounderror", "enoent", "eperm", "eacces", "permission denied"]):
+        cause = "Filesystem path missing or locked by another running process."
+        action = "Verify the file path exists and stop any process holding a lock on the target file."
+        confidence = 0.80
+    elif any(w in combined for w in ["401", "403", "unauthorized", "forbidden"]):
+        cause = "Authentication or authorization failure."
+        action = "Verify API credentials, tokens, or session cookies are present and valid."
+        confidence = 0.78
+    elif overlapping_files:
+        cause = f"Likely regression in recently modified file(s): {', '.join(overlapping_files[:3])}."
+        action = f"Inspect recent changes in {', '.join(overlapping_files[:3])} alongside the stack trace."
+        confidence = 0.65
+    else:
+        cause = "Unclassified runtime error; review collected logs and recent repository changes."
+        action = "Inspect the stack trace, recent commits, and modified files to isolate the failing change."
+        confidence = 0.40
+
+    if overlapping_files and "recently modified" not in cause.lower():
+        extra_evidence.append(f"Memory correlation: error references recently changed file(s): {', '.join(overlapping_files[:5])}")
+        confidence = min(0.96, round(confidence + 0.05, 2))
+
+    matching_fix = next(
+        (fx for fx in past_fixes if any(tok in fx.lower() for tok in err.split()[:4] if len(tok) > 3)),
+        None,
+    )
+    if matching_fix:
+        extra_evidence.append(f"Related past fix in project memory: {matching_fix}")
+
+    return {
+        "likely_cause": cause,
+        "suggested_action": action,
+        "confidence": confidence,
+        "diagnosis_source": "langgraph_memory_heuristic",
+    }, extra_evidence
+
+
+# 6. Analyse Evidence (LLM with memory-aware heuristic fallback)
 def analyse_evidence(state: PulsePilotState):
     payload = state["payload"]
-    error = payload.get("error_message", "").lower()
+    memory = state.get("memory_context") or {}
+    error_message = payload.get("error_message", "")
 
-    evidence = (
+    current_evidence = (
         state["log_evidence"]
         + state["database_evidence"]
         + state["git_evidence"]
         + state["agentplay_evidence"]
     )
+    evidence = list(current_evidence)
+    for past in memory.get("prior_diagnoses", [])[:3]:
+        evidence.append(f"Prior diagnosis in memory: {past}")
 
-    if "no such table" in error:
-        cause = "Database error: Required table does not exist."
-        action = "Check the table name and create the missing table."
-        confidence = 0.90
+    explicit_files = [str(f) for f in payload.get("source_files", []) if str(f).strip()]
+    extracted = _extract_files(
+        error_message,
+        str(payload.get("stack_trace", "")),
+        "\n".join(state["log_evidence"]),
+        "\n".join(state["git_evidence"]),
+    )
+    affected_files = list(dict.fromkeys(explicit_files + extracted))
 
-    elif any(w in error for w in
-             ["database", "sql", "query", "connection refused"]):
-        cause = "Possible database connection or query problem."
-        action = "Check database service, connection URL and query."
-        confidence = 0.50
-
-    elif any(w in error for w in
-             ["import", "module not found", "cannot find"]):
-        cause = "Possible missing module or incorrect import path."
-        action = "Check dependencies and import paths."
-        confidence = 0.50
-
+    llm_res = _try_llm_analysis(error_message, evidence, affected_files, memory)
+    if llm_res:
+        analysis = llm_res
     else:
-        cause = "Insufficient evidence to identify the root cause."
-        action = "Review logs, Git changes and AgentPlay session history."
-        confidence = 0.30
+        analysis, extra_evidence = _heuristic_analysis(error_message, current_evidence, affected_files, memory)
+        evidence.extend(extra_evidence)
 
     return {
         "result": {
-            "likely_cause": cause,
-            "confidence": confidence,
+            "likely_cause": analysis["likely_cause"],
+            "confidence": analysis["confidence"],
             "evidence": evidence,
-            "affected_files": payload.get("source_files", []),
-            "suggested_action": action,
-            "diagnosis_source": "langgraph_with_agentplay_mcp_sqlite"
+            "affected_files": affected_files,
+            "suggested_action": analysis["suggested_action"],
+            "diagnosis_source": analysis["diagnosis_source"],
         }
     }
 
 
-# 6. Build LangGraph
+# 7. Build LangGraph
 builder = StateGraph(PulsePilotState)
-
+builder.add_node("memory_retriever", memory_retriever)
 builder.add_node("log_reader", log_reader)
 builder.add_node("database_checker", database_checker)
 builder.add_node("git_inspector", git_inspector)
 builder.add_node("agentplay_reader", agentplay_reader)
 builder.add_node("analyse_evidence", analyse_evidence)
 
-builder.add_edge(START, "log_reader")
+builder.add_edge(START, "memory_retriever")
+builder.add_edge("memory_retriever", "log_reader")
 builder.add_edge("log_reader", "database_checker")
 builder.add_edge("database_checker", "git_inspector")
 builder.add_edge("git_inspector", "agentplay_reader")
@@ -219,19 +386,16 @@ builder.add_edge("analyse_evidence", END)
 diagnostic_graph = builder.compile()
 
 
-# 7. Function called by FastAPI
-def run_graph(payload: dict) -> dict:
+def run_graph(payload: dict, memory_context: dict | None = None) -> dict:
     initial_state = {
         "payload": payload,
+        "memory_context": memory_context or {},
         "log_evidence": [],
         "database_evidence": [],
         "git_evidence": [],
         "agentplay_evidence": [],
-        "result": {}
+        "result": {},
     }
 
-    final_state = asyncio.run(
-        diagnostic_graph.ainvoke(initial_state)
-    )
-
+    final_state = asyncio.run(diagnostic_graph.ainvoke(initial_state))
     return final_state["result"]

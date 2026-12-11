@@ -90,7 +90,7 @@ def monitor_project(project_id: int, db):
             source_files=[],
             git_changes=git_changes,
         )
-        result = run_diagnosis(payload)
+        result = run_diagnosis(payload, db=db)
         existing_report = (db.query(DiagnosticReport)
                            .filter_by(project_id=project_id,
                                       error_message=error_message)
