@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Navigate, Route, Routes, useSearchParams } from "react-router-dom";
 import { api } from "./api/client";
 import { Layout } from "./components/Layout";
@@ -121,6 +121,7 @@ export function App() {
             projects={projects}
             selectedProjectId={selectedProjectId}
             onSelectProject={onSelectProject}
+            onProjectCreated={handleProjectCreated}
             loadingProjects={loadingProjects}
             apiBase={api.baseUrl}
             backendStatus={backendStatus}

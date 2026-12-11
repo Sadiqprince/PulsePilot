@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { EmptyState } from "../components/EmptyState";
@@ -30,6 +30,7 @@ export function RepositoriesPage({ project }: Props) {
   const [repoRemote, setRepoRemote] = useState("");
   const [addingRepo, setAddingRepo] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const loadedProjectRef = useRef<number | null>(null);
   const { enabled: autoRefresh, setEnabled: setAutoRefresh, tick, refreshNow } = useAutoRefresh(15000, true);
 
   const projectId = project?.id ?? null;
@@ -37,14 +38,16 @@ export function RepositoriesPage({ project }: Props) {
   useEffect(() => {
     if (!projectId) return;
     let cancelled = false;
+    const isInitialForProject = loadedProjectRef.current !== projectId;
     (async () => {
-      setLoading(true);
+      if (isInitialForProject) setLoading(true);
       setError(null);
       try {
         const [r, s] = await Promise.all([api.getRepositories(projectId), api.getGitScans(projectId)]);
         if (cancelled) return;
         setRepos(r);
         setScans(s);
+        loadedProjectRef.current = projectId;
         setLastUpdated(new Date().toISOString());
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load repositories.");
@@ -213,9 +216,9 @@ export function RepositoriesPage({ project }: Props) {
                           {scan?.head_commit ? (
                             <>
                               <div className="mono" style={{ fontSize: 12, color: "var(--text)" }}>{scan.head_commit.slice(0, 12)}</div>
-                              <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>{scan.commit_subject || "â€”"}</div>
+                              <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>{scan.commit_subject || "—"}</div>
                             </>
-                          ) : <span style={{ color: "var(--text-soft)" }}>â€”</span>}
+                          ) : <span style={{ color: "var(--text-soft)" }}>—</span>}
                         </td>
                         <td>
                           {scan ? (
@@ -246,7 +249,7 @@ export function RepositoriesPage({ project }: Props) {
         <div className="panel-header">
           <div>
             <h2 className="panel-title">Recent scans</h2>
-            <p className="card-sub">Latest saved scan records from GET /api/git-scans?project_id=</p>
+            <p className="card-sub">Latest saved repository snapshots and recent commits</p>
           </div>
           <span className="badge">{scans.length} scans</span>
         </div>
@@ -298,7 +301,7 @@ export function RepositoriesPage({ project }: Props) {
                             <div style={{ minWidth: 0 }}>
                               <span className="mono" style={{ color: "var(--text-soft)", marginRight: 8 }}>{c.short_hash || c.hash.slice(0, 8)}</span>
                               <span style={{ color: "var(--text)" }}>{c.subject}</span>
-                              <span style={{ color: "var(--text-soft)" }}> â€” {c.author}</span>
+                              <span style={{ color: "var(--text-soft)" }}> — {c.author}</span>
                             </div>
                             <div className="mono" style={{ color: "var(--text-soft)", whiteSpace: "nowrap" }}>{fmt(c.timestamp)}</div>
                           </div>

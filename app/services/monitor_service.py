@@ -3,7 +3,8 @@ import sqlite3
 import subprocess
 from pathlib import Path
 
-from app.models import Project, FileChange, DiagnosticReport
+from app.models import Project, FileChange, DiagnosticReport, FixRecord
+from app.schemas import DiagnoseRequest
 from app.services.diagnostic_service import run_diagnosis
 
 
@@ -15,7 +16,7 @@ def _git_evidence(root: Path) -> tuple[bool, list[str]]:
             ["git", "-C", str(root), "status", "--short"],
             capture_output=True, text=True, timeout=8, check=False
         )
-        changes = [f"Working-tree change: {line.strip()}"
+        changes = [f"Working-tree change: {line.rstrip()}"
                    for line in status.stdout.splitlines() if line.strip()]
         recent = subprocess.run(
             ["git", "-C", str(root), "log", "-1", "--name-only", "--pretty=format:Latest commit: %h %s"],
@@ -80,16 +81,16 @@ def monitor_project(project_id: int, db):
 
     report_id = None
     if error_lines:
-        payload = {
-            "project_id": project_id,
-            "error_message": error_message,
-            "logs": error_lines,
-            "stack_trace": "\\n".join(error_lines[-30:]),
-            "database_events": db_events,
-            "source_files": [],
-            "git_changes": git_changes
-        }
-        result = run_diagnosis(type("Payload", (), {"model_dump": lambda self: payload})())
+        payload = DiagnoseRequest(
+            project_id=project_id,
+            error_message=error_message,
+            logs=error_lines,
+            stack_trace="\n".join(error_lines[-30:]),
+            database_events=db_events,
+            source_files=[],
+            git_changes=git_changes,
+        )
+        result = run_diagnosis(payload)
         existing_report = (db.query(DiagnosticReport)
                            .filter_by(project_id=project_id,
                                       error_message=error_message)
@@ -109,15 +110,23 @@ def monitor_project(project_id: int, db):
             db.add(report)
             db.commit()
             db.refresh(report)
+            if result.suggested_action:
+                db.add(FixRecord(
+                    project_id=project_id,
+                    report_id=report.id,
+                    description=result.suggested_action,
+                    status="suggested",
+                ))
+                db.commit()
             report_id = report.id
         else:
             report_id = existing_report.id
 
     # Save currently visible working-tree changes as file-change events.
     for item in git_changes:
-        if item.startswith("Working-tree change:"):
-            detail = item.replace("Working-tree change:", "", 1).strip()
-            path_text = detail[3:].strip() if len(detail) > 3 else detail
+        if item.startswith("Working-tree change: "):
+            detail = item[len("Working-tree change: "):]
+            path_text = detail[3:].strip() if len(detail) > 3 else detail.strip()
             if path_text:
                 already_saved = db.query(FileChange).filter_by(
                     project_id=project_id,

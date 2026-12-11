@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
@@ -75,17 +75,20 @@ export function TimelinePage({ project }: Props) {
 
   const projectId = project?.id ?? null;
   const trimmedSearchQ = searchQ.trim();
+  const loadedProjectRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!projectId) return;
     let cancelled = false;
+    const isInitial = loadedProjectRef.current !== projectId;
     (async () => {
-      setLoading(true);
+      if (isInitial) setLoading(true);
       setError(null);
       try {
         const data = await api.getGraphTimeline(projectId);
         if (cancelled) return;
         setEvents(data.events || []);
+        loadedProjectRef.current = projectId;
         setLastUpdated(new Date().toISOString());
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load timeline.");
@@ -134,8 +137,13 @@ export function TimelinePage({ project }: Props) {
       });
     }
     items = [...items].sort((a, b) => {
-      const ta = a.timestamp ? new Date(a.timestamp).getTime() : 0;
-      const tb = b.timestamp ? new Date(b.timestamp).getTime() : 0;
+      const ta = a.timestamp ? new Date(a.timestamp).getTime() : NaN;
+      const tb = b.timestamp ? new Date(b.timestamp).getTime() : NaN;
+      const aValid = Number.isFinite(ta);
+      const bValid = Number.isFinite(tb);
+      if (!aValid && !bValid) return 0;
+      if (!aValid) return 1;
+      if (!bValid) return -1;
       return sort === "newest" ? tb - ta : ta - tb;
     });
     return items;

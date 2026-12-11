@@ -34,7 +34,7 @@ def _git(repo_path: str, *args: str) -> str:
         raise HTTPException(status_code=504, detail="Git command timed out")
     if result.returncode != 0:
         raise HTTPException(status_code=422, detail=result.stderr.strip() or "Git command failed")
-    return result.stdout.strip()
+    return result.stdout.rstrip("\r\n")
 
 def _scan_repository(db: Session, repo: Repository):
     path = Path(repo.local_path).expanduser()
@@ -48,7 +48,7 @@ def _scan_repository(db: Session, repo: Repository):
     subject = _git(str(path), "log", "-1", "--pretty=%s")
     status_text = _git(str(path), "status", "--porcelain=v1")
     status_rows = [{"status": line[:2], "file": line[3:] if len(line) > 3 else ""}
-                   for line in status_text.splitlines()]
+                   for line in status_text.splitlines() if line.strip()]
     # Store structured commit metadata for graph nodes and timeline display.
     commit_text = _git(
         str(path), "log", "-5",
@@ -69,7 +69,7 @@ def _scan_repository(db: Session, repo: Repository):
     if not remote and _git(str(path), "remote"):
         remote = _git(str(path), "remote", "get-url", "origin")
 
-    staged = sum(1 for row in status_rows if row["status"][0] not in (" ", "?"))
+    staged = sum(1 for row in status_rows if len(row["status"]) > 0 and row["status"][0] not in (" ", "?"))
     untracked = sum(1 for row in status_rows if row["status"] == "??")
     scan = GitScan(
         repository_id=repo.id, branch=branch, head_commit=head, commit_subject=subject,

@@ -107,20 +107,41 @@ def get_knowledge_graph(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    def in_range(value):
-        stamp = _iso(value)
-        if not stamp:
-            return True
-        # ISO strings are normalized to UTC-ish comparable values for the
-        # common API case. Invalid filters are rejected below.
-        return (not since or stamp >= since) and (not until or stamp <= until)
+    def _parse_dt(raw: str | datetime | None) -> datetime | None:
+        if raw is None:
+            return None
+        if isinstance(raw, datetime):
+            return raw if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
+        if isinstance(raw, str):
+            text = raw.strip()
+            if not text:
+                return None
+            try:
+                parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+                return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+            except ValueError:
+                return None
+        return None
 
+    since_dt = None
+    until_dt = None
     for label, raw in (("since", since), ("until", until)):
         if raw:
             try:
-                datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                parsed = parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+                if label == "since":
+                    since_dt = parsed
+                else:
+                    until_dt = parsed
             except ValueError:
                 raise HTTPException(status_code=422, detail=f"{label} must be ISO-8601")
+
+    def in_range(value):
+        dt = _parse_dt(value)
+        if dt is None:
+            return not since_dt and not until_dt
+        return (not since_dt or dt >= since_dt) and (not until_dt or dt <= until_dt)
 
     nodes: list[dict] = []
     edges: list[dict] = []
@@ -276,8 +297,7 @@ def get_knowledge_graph(
                                    session_record_id=item.id, file=file_data))
                     add_edge(session_id, file_id, "touched_file")
 
-    # Link reports to file-change records when their affected-file metadata
-    # explicitly names the same path. This is evidence-based, not inferred.
+    # Link reports and AgentPlay files to file-change records when paths match.
     file_nodes_by_path = {}
     for item in file_changes:
         file_nodes_by_path.setdefault(item.file_path.replace("\\", "/").lower(), []).append(item.id)
@@ -290,6 +310,11 @@ def get_knowledge_graph(
                 continue
             for file_id in file_nodes_by_path.get(path.replace("\\", "/").lower(), []):
                 add_edge(report_node, f"file_change:{file_id}", "references_file_change")
+    for n in list(nodes):
+        if n["type"] == "agentplay_file":
+            norm_path = str(n.get("label", "")).replace("\\", "/").lower()
+            for file_id in file_nodes_by_path.get(norm_path, []):
+                add_edge(n["id"], f"file_change:{file_id}", "matches_file_change")
 
     nodes.sort(key=lambda n: (n["timestamp"] or "", n["id"]))
     return {

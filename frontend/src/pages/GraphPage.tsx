@@ -1,186 +1,287 @@
-﻿import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
+import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
-import { useAutoRefresh } from "../hooks/useAutoRefresh";
-import type { GraphEdge, GraphNode, GraphNodeDetail, GraphResponse, Project } from "../types/api";
+import type { GraphNode, GraphNodeDetail, GraphResponse, Project } from "../types/api";
 
 type Props = { project: Project | null };
 
-const TYPE_META: Record<string, { label: string; color: string; bg: string }> = {
-  project: { label: "Project", color: "#7dd3fc", bg: "rgba(125,211,252,.14)" },
-  coding_session: { label: "Coding session", color: "#a78bfa", bg: "rgba(167,139,250,.14)" },
-  diagnostic_report: { label: "Diagnostic report", color: "#fb7185", bg: "rgba(251,113,133,.14)" },
-  file_change: { label: "File change", color: "#fbbf24", bg: "rgba(251,191,36,.14)" },
-  fix: { label: "Fix", color: "#34d399", bg: "rgba(52,211,153,.14)" },
-  repository: { label: "Repository", color: "#60a5fa", bg: "rgba(96,165,250,.14)" },
-  git_scan: { label: "Git scan", color: "#22d3ee", bg: "rgba(34,211,238,.14)" },
-  commit: { label: "Commit", color: "#94a3b8", bg: "rgba(148,163,184,.14)" },
-  agentplay_session: { label: "AgentPlay session", color: "#f472b6", bg: "rgba(244,114,182,.14)" },
-  agentplay_event: { label: "AgentPlay event", color: "#e879f9", bg: "rgba(232,121,249,.12)" },
-  agentplay_file: { label: "AgentPlay file", color: "#c084fc", bg: "rgba(192,132,252,.12)" },
+type LayerDef = {
+  key: string;
+  label: string;
+  subtitle: string;
+  color: string;
+  types: string[];
+  planeIndex: number; // 0 = top, 4 = bottom
 };
 
-function metaFor(type: string) {
-  return TYPE_META[type] || { label: type.replace(/_/g, " "), color: "#9aa8b7", bg: "rgba(154,168,183,.12)" };
+const LAYERS: LayerDef[] = [
+  {
+    key: "sessions",
+    label: "Sessions & Activity",
+    subtitle: "Coding & AgentPlay sessions",
+    color: "#a78bfa",
+    types: ["coding_session", "agentplay_session", "agentplay_event"],
+    planeIndex: 0,
+  },
+  {
+    key: "repos",
+    label: "Repos & Commits",
+    subtitle: "Repositories, scans & commits",
+    color: "#60a5fa",
+    types: ["repository", "git_scan", "commit"],
+    planeIndex: 1,
+  },
+  {
+    key: "fixes",
+    label: "Fixes Layer",
+    subtitle: "Suggested & applied fixes",
+    color: "#34d399",
+    types: ["fix"],
+    planeIndex: 2,
+  },
+  {
+    key: "files",
+    label: "Files Layer",
+    subtitle: "Modified & touched files",
+    color: "#fbbf24",
+    types: ["file_change", "agentplay_file"],
+    planeIndex: 3,
+  },
+  {
+    key: "errors",
+    label: "Errors Layer",
+    subtitle: "Diagnostic reports & issues",
+    color: "#fb7185",
+    types: ["diagnostic_report"],
+    planeIndex: 4,
+  },
+];
+
+const TYPE_COLORS: Record<string, string> = {
+  project: "#facc15",
+  coding_session: "#a78bfa",
+  agentplay_session: "#c084fc",
+  agentplay_event: "#e879f9",
+  repository: "#60a5fa",
+  git_scan: "#38bdf8",
+  commit: "#93c5fd",
+  fix: "#34d399",
+  file_change: "#fbbf24",
+  agentplay_file: "#f59e0b",
+  diagnostic_report: "#fb7185",
+};
+
+function colorFor(type: string) {
+  return TYPE_COLORS[type] || "#94a3b8";
+}
+
+function layerForType(type: string): LayerDef | null {
+  return LAYERS.find((l) => l.types.includes(type)) || null;
+}
+
+function short(value: string, max = 24) {
+  return value.length > max ? value.slice(0, max - 1) + "…" : value;
 }
 
 function fmt(value: string | null | undefined) {
-  if (!value) return "-";
+  if (!value) return "—";
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
 }
 
-function shortLabel(node: GraphNode) {
-  const label = node.label || node.id;
-  return label.length > 34 ? label.slice(0, 32) + "…" : label;
+type PositionedNode = GraphNode & {
+  x: number;
+  y: number;
+  planeIndex: number;
+  color: string;
+};
+
+const CANVAS_W = 920;
+const CANVAS_H = 660;
+const PLANE_CX = 470;
+const PLANE_BASE_Y = 128;
+const PLANE_STEP_Y = 112;
+const PLANE_HALF_W = 280;
+const PLANE_HALF_H = 64;
+
+function isoProject(planeIndex: number, u: number, v: number): { x: number; y: number } {
+  // u, v in [-1, 1] inside an isometric diamond plane
+  const cy = PLANE_BASE_Y + planeIndex * PLANE_STEP_Y;
+  const x = PLANE_CX + (u - v) * (PLANE_HALF_W * 0.56);
+  const y = cy + (u + v) * (PLANE_HALF_H * 0.56);
+  return { x, y };
 }
 
-type PositionedNode = GraphNode & { x: number; y: number; depth: number };
-
-function layoutNodes(nodes: GraphNode[], width: number, height: number): PositionedNode[] {
-  const centerX = width / 2;
-  const centerY = height / 2;
-  const project = nodes.find((n) => n.type === "project");
-  const others = nodes.filter((n) => n.type !== "project");
-  const groups = new Map<string, GraphNode[]>();
-  for (const n of others) {
-    const arr = groups.get(n.type) || [];
-    arr.push(n);
-    groups.set(n.type, arr);
-  }
-  const typeOrder = [
-    "repository", "git_scan", "commit", "coding_session", "diagnostic_report", "fix",
-    "file_change", "agentplay_session", "agentplay_event", "agentplay_file",
-  ];
-  const types = [...groups.keys()].sort((a, b) => {
-    const ia = typeOrder.indexOf(a); const ib = typeOrder.indexOf(b);
-    return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib) || a.localeCompare(b);
-  });
-
+function layoutIsometric(nodes: GraphNode[]): PositionedNode[] {
   const positioned: PositionedNode[] = [];
-  if (project) positioned.push({ ...project, x: centerX, y: centerY, depth: 0 });
+  const byLayer = new Map<number, GraphNode[]>();
 
-  const ringGap = Math.max(140, Math.min(190, (Math.min(width, height) / 2 - 70) / Math.max(1, types.length)));
-  types.forEach((type, ringIndex) => {
-    const items = groups.get(type) || [];
-    const radius = 140 + ringIndex * ringGap;
-    const angleStep = (Math.PI * 2) / Math.max(items.length, 1);
-    const offset = ringIndex * 0.35;
-    items.forEach((node, i) => {
-      const angle = -Math.PI / 2 + offset + i * angleStep;
-      const r = radius + (i % 2 === 0 ? 0 : 18);
-      const depthScale = 1 - ringIndex * 0.03;
+  for (const n of nodes) {
+    if (n.type === "project") {
+      // Central Project Goal node floating between top layers
+      positioned.push({
+        ...n,
+        x: PLANE_CX,
+        y: PLANE_BASE_Y + 56,
+        planeIndex: -1,
+        color: colorFor("project"),
+      });
+      continue;
+    }
+    const layer = layerForType(n.type);
+    const pIdx = layer ? layer.planeIndex : 1;
+    const list = byLayer.get(pIdx) || [];
+    list.push(n);
+    byLayer.set(pIdx, list);
+  }
+
+  for (const [planeIndex, group] of byLayer.entries()) {
+    const count = group.length;
+    const cols = Math.max(1, Math.ceil(Math.sqrt(count * 1.4)));
+    const rows = Math.max(1, Math.ceil(count / cols));
+    group.forEach((node, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const u = cols === 1 ? 0 : -0.68 + (col / (cols - 1)) * 1.36;
+      const v = rows === 1 ? 0 : -0.65 + (row / (rows - 1)) * 1.3;
+      const { x, y } = isoProject(planeIndex, u, v);
       positioned.push({
         ...node,
-        x: centerX + Math.cos(angle) * r,
-        y: centerY + Math.sin(angle) * r * 0.82 * depthScale + ringIndex * 6,
-        depth: ringIndex + 1,
+        x,
+        y,
+        planeIndex,
+        color: colorFor(node.type),
       });
     });
-  });
-
-  if (!project && positioned.length === 0 && others.length > 0) {
-    const radius = Math.min(width, height) / 2 - 60;
-    others.forEach((node, i) => {
-      const angle = (i / Math.max(others.length, 1)) * Math.PI * 2;
-      positioned.push({ ...node, x: centerX + Math.cos(angle) * radius, y: centerY + Math.sin(angle) * radius * 0.82, depth: 1 });
-    });
   }
+
   return positioned;
 }
 
 export function GraphPage({ project }: Props) {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [graph, setGraph] = useState<GraphResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const [enabledLayers, setEnabledLayers] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(LAYERS.map((l) => [l.key, true]))
+  );
+  const [searchQuery, setSearchQuery] = useState("");
+  const [timeIndex, setTimeIndex] = useState(100);
+  const [playing, setPlaying] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [inspectorTab, setInspectorTab] = useState<"overview" | "connections" | "timeline">("overview");
+
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(() => searchParams.get("node"));
   const [nodeDetail, setNodeDetail] = useState<GraphNodeDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
-  const [typeFilter, setTypeFilter] = useState<string>("all");
-  const [zoom, setZoom] = useState(1);
-  const [timeIndex, setTimeIndex] = useState(100);
-  const [refreshKey, setRefreshKey] = useState(0);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
-  const previousProjectId = useRef<number | null>(null);
+
+  const loadedProjectRef = useRef<number | null>(null);
   const { enabled: autoRefresh, setEnabled: setAutoRefresh, tick, refreshNow } = useAutoRefresh(15000, true);
-
-  useEffect(() => {
-    const nodeFromUrl = searchParams.get("node");
-    if (nodeFromUrl && nodeFromUrl !== selectedNodeId) setSelectedNodeId(nodeFromUrl); // eslint-disable-line react-hooks/set-state-in-effect
-  }, [searchParams, selectedNodeId]);
-
-  const selectNode = (nodeId: string | null) => {
-    setSelectedNodeId(nodeId);
-    const next = new URLSearchParams(searchParams);
-    if (nodeId) next.set("node", nodeId); else next.delete("node");
-    setSearchParams(next, { replace: true });
-  };
-
   const projectId = project?.id ?? null;
+
+  // Keep selectedNodeId synced with URL ?node=
+  useEffect(() => {
+    const fromUrl = searchParams.get("node");
+    setSelectedNodeId(fromUrl);
+  }, [searchParams]);
+
+  // Reset local selection only when switching projects (without wiping initial deep-link)
+  useEffect(() => {
+    if (loadedProjectRef.current !== null && loadedProjectRef.current !== projectId) {
+      setNodeDetail(null);
+      setTimeIndex(100);
+      setPlaying(false);
+    }
+  }, [projectId]);
 
   useEffect(() => {
     if (!projectId) return;
     let cancelled = false;
+    const isInitial = loadedProjectRef.current !== projectId;
     (async () => {
-      const projectChanged = previousProjectId.current !== projectId;
-      previousProjectId.current = projectId;
-      setLoading(true);
+      if (isInitial) setLoading(true);
       setError(null);
-      if (projectChanged) {
-        setGraph(null);
-        setSelectedNodeId(null);
-        const next = new URLSearchParams(searchParams);
-        next.delete("node");
-        setSearchParams(next, { replace: true });
-        setNodeDetail(null);
-      }
       try {
         const data = await api.getGraph(projectId);
         if (cancelled) return;
         setGraph(data);
+        loadedProjectRef.current = projectId;
         setLastUpdated(new Date().toISOString());
+        setSelectedNodeId((prev) => {
+          const urlNode = searchParams.get("node");
+          if (urlNode && data.nodes.some((n) => n.id === urlNode)) return urlNode;
+          if (prev && data.nodes.some((n) => n.id === prev)) return prev;
+          return data.nodes.find((n) => n.type === "project")?.id ?? data.nodes[0]?.id ?? null;
+        });
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load graph.");
+        if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load 4D Knowledge Space.");
       } finally {
         if (!cancelled) setLoading(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [projectId, refreshKey, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, refreshKey, tick]);
 
   useEffect(() => {
-    if (!projectId || !selectedNodeId) return;
+    if (!projectId || !selectedNodeId) {
+      setNodeDetail(null);
+      return;
+    }
     let cancelled = false;
     (async () => {
       setDetailLoading(true);
       setDetailError(null);
       try {
-        const data = await api.getGraphNode(projectId, selectedNodeId);
-        if (cancelled) return;
-        setNodeDetail(data);
+        const detail = await api.getGraphNode(projectId, selectedNodeId);
+        if (!cancelled) setNodeDetail(detail);
       } catch (e) {
-        if (!cancelled) setDetailError(e instanceof Error ? e.message : "Failed to load node details.");
+        if (!cancelled) {
+          setNodeDetail(null);
+          setDetailError(e instanceof Error ? e.message : "Failed to load node connections.");
+        }
       } finally {
         if (!cancelled) setDetailLoading(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [projectId, selectedNodeId, tick]);
+  }, [projectId, selectedNodeId]);
 
   const timePoints = useMemo(() => {
-    const vals = (graph?.nodes || [])
+    const times = (graph?.nodes || [])
       .map((n) => n.timestamp)
       .filter((t): t is string => !!t)
       .map((t) => new Date(t).getTime())
       .filter((t) => Number.isFinite(t))
       .sort((a, b) => a - b);
-    return [...new Set(vals)];
+    return [...new Set(times)];
   }, [graph]);
+
+  // 4D Timeline playback timer
+  useEffect(() => {
+    if (!playing || timePoints.length <= 1) return;
+    const timer = window.setInterval(() => {
+      setTimeIndex((prev) => {
+        if (prev >= 100) {
+          setPlaying(false);
+          return 100;
+        }
+        const step = Math.max(2, Math.ceil(100 / Math.max(2, timePoints.length - 1)));
+        return Math.min(100, prev + step);
+      });
+    }, 850);
+    return () => window.clearInterval(timer);
+  }, [playing, timePoints.length]);
 
   const timeCutoff = useMemo(() => {
     if (timePoints.length === 0) return null;
@@ -188,296 +289,480 @@ export function GraphPage({ project }: Props) {
     return timePoints[idx];
   }, [timePoints, timeIndex]);
 
-  const timedNodes = useMemo(() => {
-    const nodes = graph?.nodes || [];
-    if (timeCutoff == null) return nodes;
-    return nodes.filter((n) => {
-      if (!n.timestamp) return true; // structural nodes remain visible
-      const t = new Date(n.timestamp).getTime();
-      return !Number.isFinite(t) || t <= timeCutoff;
+  const activeTimeStep = useMemo(() => {
+    if (timePoints.length === 0) return 0;
+    return Math.min(timePoints.length, Math.max(1, Math.round((timeIndex / 100) * (timePoints.length - 1)) + 1));
+  }, [timePoints.length, timeIndex]);
+
+  const visibleGraph = useMemo(() => {
+    if (!graph) return { nodes: [] as GraphNode[], edges: [] as GraphResponse["edges"] };
+    const q = searchQuery.trim().toLowerCase();
+    const nodes = graph.nodes.filter((n) => {
+      if (n.type !== "project") {
+        const layer = layerForType(n.type);
+        if (layer && !enabledLayers[layer.key]) return false;
+      }
+      if (timeCutoff !== null && n.timestamp && n.type !== "project") {
+        const t = new Date(n.timestamp).getTime();
+        if (Number.isFinite(t) && t > timeCutoff) return false;
+      }
+      if (q && n.type !== "project") {
+        const hay = `${n.label} ${n.type} ${n.id} ${JSON.stringify(n.properties || {})}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
     });
-  }, [graph, timeCutoff]);
+    const ids = new Set(nodes.map((n) => n.id));
+    const edges = graph.edges.filter((e) => ids.has(e.source) && ids.has(e.target));
+    return { nodes, edges };
+  }, [graph, enabledLayers, timeCutoff, searchQuery]);
 
-  const types = useMemo(() => {
-    const set = new Set<string>();
-    for (const n of timedNodes) set.add(n.type);
-    return [...set].sort((a, b) => a.localeCompare(b));
-  }, [timedNodes]);
-
-  const filteredNodes = useMemo(() => {
-    if (typeFilter === "all") return timedNodes;
-    return timedNodes.filter((n) => n.type === typeFilter || n.type === "project");
-  }, [timedNodes, typeFilter]);
-
-  const filteredNodeIds = useMemo(() => new Set(filteredNodes.map((n) => n.id)), [filteredNodes]);
-  const filteredEdges = useMemo(() => (graph?.edges || []).filter((e) => filteredNodeIds.has(e.source) && filteredNodeIds.has(e.target)), [graph, filteredNodeIds]);
-
-  const size = useMemo(() => {
-    const count = filteredNodes.length;
-    const base = 980;
-    const extra = Math.max(0, count - 20) * 18;
-    const dim = Math.min(1900, base + extra);
-    return { width: dim, height: Math.max(720, Math.round(dim * 0.68)) };
-  }, [filteredNodes.length]);
-
-  const positioned = useMemo(() => layoutNodes(filteredNodes, size.width, size.height), [filteredNodes, size]);
+  const positioned = useMemo(() => layoutIsometric(visibleGraph.nodes), [visibleGraph.nodes]);
   const posById = useMemo(() => new Map(positioned.map((n) => [n.id, n])), [positioned]);
 
-  const selectedNode = useMemo(() => (graph?.nodes || []).find((n) => n.id === selectedNodeId) || null, [graph, selectedNodeId]);
-  const connectedEdgeIds = useMemo(() => {
+  const connectedIds = useMemo(() => {
     const set = new Set<string>();
     if (!selectedNodeId) return set;
-    for (const e of graph?.edges || []) {
-      if (e.source === selectedNodeId || e.target === selectedNodeId) set.add(e.id);
+    set.add(selectedNodeId);
+    for (const e of visibleGraph.edges) {
+      if (e.source === selectedNodeId) set.add(e.target);
+      if (e.target === selectedNodeId) set.add(e.source);
     }
     return set;
-  }, [graph, selectedNodeId]);
+  }, [visibleGraph.edges, selectedNodeId]);
 
-  const relationTypes = useMemo(() => {
-    const set = new Set<string>();
-    for (const e of graph?.edges || []) set.add(e.relation);
-    return [...set].sort();
-  }, [graph]);
+  const layerCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const l of LAYERS) counts[l.key] = 0;
+    for (const n of visibleGraph.nodes) {
+      const l = layerForType(n.type);
+      if (l) counts[l.key] = (counts[l.key] || 0) + 1;
+    }
+    return counts;
+  }, [visibleGraph.nodes]);
 
-  if (!project) return <EmptyState title="No project selected" detail="Select a project to view its 4D knowledge graph." />;
-  if (loading && !graph) return <LoadingState label="Loading knowledge graph..." />;
-  if (!graph && error) return <ErrorState message={error} onRetry={() => { refreshNow(); setRefreshKey((k) => k + 1); }} />;
-  if (!graph) return <EmptyState title="No graph data" detail="No graph response was returned for this project." />;
+  const selectNode = useCallback((nodeId: string | null) => {
+    setSelectedNodeId(nodeId);
+    const next = new URLSearchParams(searchParams);
+    if (nodeId) next.set("node", nodeId);
+    else next.delete("node");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  const selectedNode = useMemo(
+    () => graph?.nodes.find((n) => n.id === selectedNodeId) || null,
+    [graph, selectedNodeId],
+  );
+
+  if (!project) {
+    return <EmptyState title="No project selected" detail="Select or create a project from the top bar to open its 4D Knowledge Space." />;
+  }
+
+  const reportId = selectedNode?.type === "diagnostic_report"
+    ? Number(selectedNode.id.split(":")[1])
+    : selectedNode?.type === "fix" && selectedNode.properties?.report_id
+      ? Number(selectedNode.properties.report_id)
+      : null;
 
   return (
     <>
-      {error ? <ErrorState message={error} onRetry={() => { refreshNow(); setRefreshKey((k) => k + 1); }} /> : null}
-      <div className="grid-cards" style={{ gridTemplateColumns: "repeat(4, minmax(0,1fr))" }}>
-        <div className="card"><div className="stat-label">D1 · Structure</div><div className="stat-value">{filteredNodes.length}</div><div className="stat-meta">{graph.counts.nodes} total nodes in project graph</div></div>
-        <div className="card"><div className="stat-label">D2 · Relations</div><div className="stat-value">{filteredEdges.length}</div><div className="stat-meta">{graph.counts.edges} total edges / {relationTypes.length} relation types</div></div>
-        <div className="card"><div className="stat-label">D3 · State</div><div className="stat-value">{types.length}</div><div className="stat-meta">Visible node types in current view</div></div>
-        <div className="card"><div className="stat-label">D4 · Time</div><div className="stat-value">{timePoints.length}</div><div className="stat-meta">{timeCutoff ? `Showing up to ${new Date(timeCutoff).toLocaleDateString()}` : "No timestamps on nodes"}</div></div>
-      </div>
+      {error ? <ErrorState message={error} onRetry={() => setRefreshKey((k) => k + 1)} /> : null}
 
-      <div className="panel">
-        <div className="panel-header">
-          <div>
-            <h2 className="panel-title">4D Knowledge Graph</h2>
-            <p className="card-sub">Project #{project.id} · {project.name} · structure + relations + state + time (source: {graph.graph_type}){lastUpdated ? ` · Updated ${new Date(lastUpdated).toLocaleTimeString()}` : ""}</p>
-          </div>
-          <div className="canvas-toolbar">
-            <label className="badge" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}><input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} /> auto</label>
-            <button className="btn" onClick={refreshNow} disabled={loading}>{loading ? "Refreshing..." : "Refresh"}</button>
-            <label style={{ fontSize: 12, color: "var(--text-muted)" }}>Filter</label>
-            <select className="select" style={{ minWidth: 200 }} value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
-              <option value="all">All node types</option>
-              {types.map((t) => <option key={t} value={t}>{metaFor(t).label} ({timedNodes.filter(n => n.type === t).length})</option>)}
-            </select>
-            <button className="btn" onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.1).toFixed(2)))}>-</button>
-            <span className="mono" style={{ fontSize: 12, color: "var(--text-muted)", minWidth: 42, textAlign: "center" }}>{Math.round(zoom * 100)}%</span>
-            <button className="btn" onClick={() => setZoom((z) => Math.min(1.6, +(z + 0.1).toFixed(2)))}>+</button>
-          </div>
-        </div>
-        <div className="panel-body">
-          {graph.nodes.length === 0 ? (
-            <EmptyState title="No graph nodes yet" detail="As the project collects sessions, diagnoses, repositories, and scans, graph nodes will appear here." />
-          ) : (
-            <>
-              <div className="timebar" style={{ marginTop: 0, marginBottom: 14 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "center", marginBottom: 8 }}>
-                  <div style={{ fontSize: 12, fontWeight: 650, color: "var(--text)" }}>D4 Time dimension</div>
-                  <span className="badge">{timeCutoff ? `Up to ${new Date(timeCutoff).toLocaleString()}` : "No timestamped nodes"}</span>
-                </div>
-                <div className="timebar-row">
-                  <span style={{ fontSize: 11, color: "var(--text-soft)" }}>past</span>
-                  <input type="range" min={0} max={100} value={timePoints.length === 0 ? 100 : timeIndex} onChange={(e) => setTimeIndex(Number(e.target.value))} disabled={timePoints.length === 0} aria-label="Graph time scrubber" />
-                  <span style={{ fontSize: 11, color: "var(--text-soft)" }}>now</span>
-                </div>
-                <div className="timebar-meta">
-                  <span>{timePoints.length > 0 ? new Date(timePoints[0]).toLocaleDateString() : "-"}</span>
-                  <span>{timePoints.length > 0 ? `${Math.max(1, Math.round((timeIndex / 100) * timePoints.length))}/${timePoints.length} time points · undated structural nodes stay visible` : "Timestamped graph nodes will enable time replay"}</span>
-                  <span>{timePoints.length > 0 ? new Date(timePoints[timePoints.length - 1]).toLocaleDateString() : "-"}</span>
-                </div>
-              </div>
+      {loading ? (
+        <div className="panel"><div className="panel-body"><LoadingState label="Building 4D Knowledge Space..." /></div></div>
+      ) : !graph || graph.nodes.length === 0 ? (
+        <div className="panel"><div className="panel-body"><EmptyState title="No project memory yet" detail="Connect a repository, run a scan, or run an error diagnosis to populate the 4D Knowledge Space." /></div></div>
+      ) : (
+        <div className="space4d-shell">
+          {/* Left Layer & Search Sidebar */}
+          <aside className="space4d-sidebar">
+            <div>
+              <div className="eyebrow" style={{ marginBottom: 6 }}>Search Memory</div>
+              <label htmlFor="space4d-search" className="sr-only" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden" }}>Search nodes</label>
+              <input
+                id="space4d-search"
+                className="input"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search files, fixes, errors..."
+              />
+            </div>
 
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
-                {types.map((t) => {
-                  const m = metaFor(t);
-                  const count = timedNodes.filter((n) => n.type === t).length;
+            <div>
+              <div className="eyebrow" style={{ marginBottom: 6 }}>Semantic Layers</div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                {LAYERS.map((layer) => {
+                  const checked = !!enabledLayers[layer.key];
                   return (
-                    <button
-                      key={t}
-                      className="badge"
-                      onClick={() => setTypeFilter((cur) => (cur === t ? "all" : t))}
-                      style={{ cursor: "pointer", borderColor: m.color + "55", color: m.color, background: typeFilter === t ? m.bg : "rgba(255,255,255,.02)", boxShadow: typeFilter === t ? `inset 0 0 0 1px ${m.color}55` : undefined }}
-                      title={`Show ${m.label} nodes`}
-                    >
-                      <span style={{ width: 8, height: 8, borderRadius: 99, background: m.color, display: "inline-block" }} />
-                      {m.label} <span style={{ opacity: .75 }}>{count}</span>
-                    </button>
+                    <label key={layer.key} className="space4d-layer-toggle">
+                      <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => setEnabledLayers((prev) => ({ ...prev, [layer.key]: e.target.checked }))}
+                          style={{ accentColor: layer.color }}
+                        />
+                        <span className="legend-dot" style={{ background: layer.color }} />
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{layer.label}</span>
+                      </span>
+                      <span className="badge">{layerCounts[layer.key] ?? 0}</span>
+                    </label>
                   );
                 })}
               </div>
-
-              <div className="canvas-wrap" style={{ maxHeight: 760 }}>
-                <svg
-                  width={Math.max(700, size.width * zoom)}
-                  height={Math.max(460, size.height * zoom)}
-                  viewBox={`0 0 ${size.width} ${size.height}`}
-                  role="img"
-                  aria-label="Project knowledge graph"
-                  style={{ display: "block", minWidth: "100%" }}
-                >
-                  <defs>
-                    <filter id="glow"><feDropShadow dx="0" dy="0" stdDeviation="4" floodColor="#5eead4" floodOpacity="0.35" /></filter>
-                    <radialGradient id="bgGlow" cx="50%" cy="45%" r="50%">
-                      <stop offset="0%" stopColor="rgba(96,165,250,.18)" />
-                      <stop offset="100%" stopColor="rgba(96,165,250,0)" />
-                    </radialGradient>
-                  </defs>
-                  <rect x="0" y="0" width={size.width} height={size.height} fill="transparent" />
-                  <ellipse cx={size.width / 2} cy={size.height / 2} rx={Math.min(size.width, size.height) * 0.38} ry={Math.min(size.width, size.height) * 0.24} fill="url(#bgGlow)" />
-                  <g opacity={0.22} stroke="#2a3f55" strokeWidth="1">
-                    {[0.18, 0.3, 0.42, 0.54].map((p) => (
-                      <ellipse key={p} cx={size.width / 2} cy={size.height / 2} rx={size.width * p} ry={size.height * p * 0.72} fill="none" />
-                    ))}
-                    <line x1={size.width / 2} y1={20} x2={size.width / 2} y2={size.height - 20} />
-                    <line x1={40} y1={size.height / 2} x2={size.width - 40} y2={size.height / 2} />
-                  </g>
-
-                  {filteredEdges.map((edge) => {
-                    const a = posById.get(edge.source);
-                    const b = posById.get(edge.target);
-                    if (!a || !b) return null;
-                    const active = connectedEdgeIds.has(edge.id);
-                    const faded = selectedNodeId ? !active : false;
-                    return (
-                      <g key={edge.id} opacity={faded ? 0.12 : active ? 1 : 0.45}>
-                        <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={active ? "#5eead4" : "#7693ad"} strokeWidth={active ? 2.2 : 1.1} />
-                      </g>
-                    );
-                  })}
-
-                  {positioned.map((node) => {
-                    const m = metaFor(node.type);
-                    const selected = node.id === selectedNodeId;
-                    const isNeighbor = !!selectedNodeId && [...(graph.edges || [])].some((e) => (e.source === selectedNodeId && e.target === node.id) || (e.target === selectedNodeId && e.source === node.id));
-                    const dimmed = selectedNodeId ? !(selected || isNeighbor) : false;
-                    const isProject = node.type === "project";
-                    const r = isProject ? 30 : Math.max(16, 22 - node.depth * 0.8);
-                    return (
-                      <g key={node.id} transform={`translate(${node.x},${node.y})`} onClick={() => setSelectedNodeId((cur) => (cur === node.id ? null : node.id))} style={{ cursor: "pointer" }} opacity={dimmed ? 0.2 : 1}>
-                        {selected ? <circle r={r + 7} fill="none" stroke={m.color} strokeWidth="2" opacity="0.95" /> : null}
-                        <circle r={r} fill={isProject ? "#112d34" : "#111a24"} stroke={selected ? m.color : m.color + "aa"} strokeWidth={selected ? 2.4 : 1.4} filter={selected ? "url(#glow)" : undefined} />
-                        <circle r={r - 6} fill={m.bg} stroke="none" />
-                        <text textAnchor="middle" dy="4" fontSize={isProject ? "10" : "9"} fill={m.color} style={{ fontFamily: "var(--mono)", fontWeight: 700 }}>
-                          {node.type === "project" ? "CORE" : node.type.split("_").slice(0, 2).map(s => s[0]?.toUpperCase() || "").join("")}
-                        </text>
-                        <text textAnchor="middle" dy={r + 15} fontSize="11" fill={selected ? "#eaf2f8" : "#b8c8d8"} style={{ fontFamily: "var(--sans)" }}>
-                          {shortLabel(node)}
-                        </text>
-                      </g>
-
-                    );
-
-                  })}
-
-                </svg>
-              </div>
-              <div style={{ marginTop: 10, fontSize: 12, color: "var(--text-soft)" }}>
-                D1 structure is the spatial layout, D2 relations are edges, D3 state is node type/color + selected diagnosis context, D4 time is the scrubber. Click a node to inspect real details.
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      <div className="split">
-        <div className="panel">
-          <div className="panel-header">
-            <div>
-              <h2 className="panel-title">Node details</h2>
-              <p className="card-sub">Selected node properties (real graph response)</p>
             </div>
-            {selectedNode ? <span className="badge info mono">{selectedNode.type}</span> : <span className="badge">none selected</span>}
-          </div>
-          <div className="panel-body">
-            {!selectedNode ? (
-              <EmptyState title="No node selected" detail="Click a node in the graph to inspect its details." />
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-                <div className="kv">
-                  <div className="kv-k">ID</div><div className="kv-v mono">{selectedNode.id}</div>
-                  <div className="kv-k">Type</div><div className="kv-v"><span className="badge" style={{ color: metaFor(selectedNode.type).color, borderColor: metaFor(selectedNode.type).color + "55", background: metaFor(selectedNode.type).bg }}>{metaFor(selectedNode.type).label}</span></div>
-                  <div className="kv-k">Label</div><div className="kv-v">{selectedNode.label}</div>
-                  <div className="kv-k">Timestamp</div><div className="kv-v mono">{fmt(selectedNode.timestamp)}</div>
+
+            <div className="space4d-mini-stack">
+              <div className="eyebrow" style={{ marginBottom: 6 }}>Time View (4th Dim)</div>
+              <svg viewBox="0 0 200 132" width="100%" height="132" role="img" aria-label="4D layer activity preview">
+                {LAYERS.map((layer) => {
+                  const cy = 20 + layer.planeIndex * 22;
+                  const active = enabledLayers[layer.key] && (layerCounts[layer.key] ?? 0) > 0;
+                  return (
+                    <g key={layer.key} opacity={active ? 1 : 0.25}>
+                      <polygon
+                        points={`100,${cy - 10} 182,${cy} 100,${cy + 10} 18,${cy}`}
+                        fill={layer.color}
+                        fillOpacity={active ? 0.18 : 0.05}
+                        stroke={layer.color}
+                        strokeWidth={active ? 1.2 : 0.8}
+                      />
+                      <text x="186" y={cy + 3} fontSize="8" fill="#94a3b8" textAnchor="end">
+                        {layerCounts[layer.key] ?? 0}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+              <div style={{ fontSize: 11, color: "var(--text-soft)", marginTop: 4 }}>
+                {visibleGraph.nodes.length} active nodes · {visibleGraph.edges.length} links
+              </div>
+            </div>
+          </aside>
+
+          {/* Center 4D Isometric Canvas + Bottom Timeline Scrubber */}
+          <div className="space4d-canvas-wrap">
+            <div className="space4d-toolbar">
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <span className="badge info">{project.name}</span>
+                <span className="badge">{visibleGraph.nodes.length} / {graph.counts.nodes} nodes</span>
+                <span className="badge">{visibleGraph.edges.length} connections</span>
+                {lastUpdated ? <span style={{ fontSize: 11, color: "var(--text-soft)" }}>Synced {new Date(lastUpdated).toLocaleTimeString()}</span> : null}
+              </div>
+              <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                <label className="badge" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
+                  <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} /> auto
+                </label>
+                <button type="button" className="btn" onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.15).toFixed(2))))}>-</button>
+                <span className="badge mono">{Math.round(zoom * 100)}%</span>
+                <button type="button" className="btn" onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.15).toFixed(2))))}>+</button>
+                <button type="button" className="btn" onClick={() => { setZoom(1); setTimeIndex(100); setPlaying(false); setSearchQuery(""); }}>Reset</button>
+                <button type="button" className="btn" onClick={() => { refreshNow(); setRefreshKey((k) => k + 1); }}>Refresh</button>
+              </div>
+            </div>
+
+            <div className="space4d-svg-box">
+              <svg
+                viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`}
+                style={{ width: `${Math.round(zoom * 100)}%`, maxWidth: "none", height: "auto", minHeight: 540 }}
+                role="img"
+                aria-label="4D Isometric Knowledge Space"
+              >
+                <defs>
+                  <radialGradient id="goalGlow4d" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stopColor="rgba(250, 204, 21, 0.48)" />
+                    <stop offset="100%" stopColor="rgba(250, 204, 21, 0)" />
+                  </radialGradient>
+                </defs>
+
+                {/* Stacked Isometric Layer Planes */}
+                {LAYERS.map((layer) => {
+                  const cy = PLANE_BASE_Y + layer.planeIndex * PLANE_STEP_Y;
+                  const topY = cy - PLANE_HALF_H;
+                  const botY = cy + PLANE_HALF_H;
+                  const leftX = PLANE_CX - PLANE_HALF_W;
+                  const rightX = PLANE_CX + PLANE_HALF_W;
+                  const active = !!enabledLayers[layer.key];
+                  return (
+                    <g key={layer.key} opacity={active ? 1 : 0.22}>
+                      <polygon
+                        points={`${PLANE_CX},${topY} ${rightX},${cy} ${PLANE_CX},${botY} ${leftX},${cy}`}
+                        fill={layer.color}
+                        fillOpacity="0.06"
+                        stroke={layer.color}
+                        strokeOpacity="0.45"
+                        strokeWidth="1.2"
+                      />
+                      <text
+                        x={leftX - 12}
+                        y={cy + 4}
+                        textAnchor="end"
+                        fontSize="12"
+                        fontWeight="600"
+                        fill={layer.color}
+                        style={{ fontFamily: "var(--sans)" }}
+                      >
+                        {layer.label}
+                      </text>
+                    </g>
+                  );
+                })}
+
+                {/* Cross-Layer Curved Edges */}
+                {visibleGraph.edges.map((edge) => {
+                  const a = posById.get(edge.source);
+                  const b = posById.get(edge.target);
+                  if (!a || !b) return null;
+                  const isHighlighted = !!selectedNodeId && (edge.source === selectedNodeId || edge.target === selectedNodeId);
+                  const midX = (a.x + b.x) / 2;
+                  const midY = (a.y + b.y) / 2 - 18;
+                  return (
+                    <path
+                      key={edge.id}
+                      d={`M ${a.x} ${a.y} Q ${midX} ${midY} ${b.x} ${b.y}`}
+                      fill="none"
+                      stroke={isHighlighted ? "#5eead4" : a.color}
+                      strokeOpacity={selectedNodeId ? (isHighlighted ? 0.85 : 0.14) : 0.35}
+                      strokeWidth={isHighlighted ? 2.1 : 1.15}
+                    />
+                  );
+                })}
+
+                {/* 3D Isometric Cube Nodes */}
+                {positioned.map((node) => {
+                  const isProject = node.type === "project";
+                  const isSelected = node.id === selectedNodeId;
+                  const isConnected = connectedIds.has(node.id);
+                  const dimmed = !!selectedNodeId && !isSelected && !isConnected;
+                  const s = isProject ? 18 : 11;
+                  return (
+                    <g
+                      key={node.id}
+                      transform={`translate(${node.x},${node.y})`}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`${node.type.replace(/_/g, " ")}: ${node.label}`}
+                      style={{ cursor: "pointer", opacity: dimmed ? 0.3 : 1 }}
+                      onClick={() => selectNode(node.id)}
+                      onKeyDown={(ev) => {
+                        if (ev.key === "Enter" || ev.key === " ") {
+                          ev.preventDefault();
+                          selectNode(node.id);
+                        }
+                      }}
+                    >
+                      {isProject ? <circle r="40" fill="url(#goalGlow4d)" /> : null}
+                      {isSelected ? <circle r={s + 8} fill="none" stroke="#5eead4" strokeWidth="1.8" strokeDasharray="4 3" /> : null}
+                      {/* Isometric cube faces */}
+                      <polygon
+                        points={`0,${-s} ${s},${-s * 0.45} 0,${s * 0.1} ${-s},${-s * 0.45}`}
+                        fill={node.color}
+                        fillOpacity="0.92"
+                        stroke="#0b1120"
+                        strokeWidth="0.8"
+                      />
+                      <polygon
+                        points={`${-s},${-s * 0.45} 0,${s * 0.1} 0,${s * 0.95} ${-s},${s * 0.4}`}
+                        fill={node.color}
+                        fillOpacity="0.58"
+                        stroke="#0b1120"
+                        strokeWidth="0.8"
+                      />
+                      <polygon
+                        points={`${s},${-s * 0.45} 0,${s * 0.1} 0,${s * 0.95} ${s},${s * 0.4}`}
+                        fill={node.color}
+                        fillOpacity="0.38"
+                        stroke="#0b1120"
+                        strokeWidth="0.8"
+                      />
+                      <text
+                        x={s + 8}
+                        y={3}
+                        fontSize={isProject ? "12" : "10.5"}
+                        fontWeight={isSelected || isProject ? 700 : 500}
+                        fill={isSelected ? "#ffffff" : "#d8e3ee"}
+                        style={{ fontFamily: "var(--sans)", paintOrder: "stroke", stroke: "#080c16", strokeWidth: "3px" }}
+                      >
+                        {short(node.label, isProject ? 28 : 22)}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+
+            {/* Bottom 4D Timeline Scrubber */}
+            <div className="timebar" style={{ margin: "0 14px 14px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 8 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      if (!playing && timeIndex >= 100) setTimeIndex(0);
+                      setPlaying((p) => !p);
+                    }}
+                    disabled={timePoints.length <= 1}
+                  >
+                    {playing ? "Pause" : "Play 4D"}
+                  </button>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text)" }}>4D Timeline Scrubber</span>
                 </div>
+                <span className="badge info">
+                  {timeCutoff ? `Snapshot: ${new Date(timeCutoff).toLocaleString()}` : "All time"}
+                </span>
+              </div>
+              <div className="timebar-row">
+                <span style={{ fontSize: 11, color: "var(--text-soft)" }}>Past</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={timePoints.length === 0 ? 100 : timeIndex}
+                  onChange={(e) => { setPlaying(false); setTimeIndex(Number(e.target.value)); }}
+                  disabled={timePoints.length === 0}
+                  aria-label="4D Timeline scrubber"
+                />
+                <span style={{ fontSize: 11, color: "var(--text-soft)" }}>Now</span>
+              </div>
+              <div className="timebar-meta">
+                <span>{timePoints.length > 0 ? new Date(timePoints[0]).toLocaleDateString() : "—"}</span>
+                <span>{timePoints.length > 0 ? `Step ${activeTimeStep} of ${timePoints.length}` : "No timestamped events"}</span>
+                <span>{timePoints.length > 0 ? new Date(timePoints[timePoints.length - 1]).toLocaleDateString() : "—"}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Docked Inspector */}
+          <aside className="space4d-inspector">
+            {selectedNode ? (
+              <>
                 <div>
-                  <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8, fontWeight: 600 }}>Properties</div>
-                  <pre className="pre">{JSON.stringify(selectedNode.properties || {}, null, 2)}</pre>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                    <span className="badge" style={{ color: colorFor(selectedNode.type), borderColor: `${colorFor(selectedNode.type)}55` }}>
+                      {selectedNode.type.replace(/_/g, " ")}
+                    </span>
+                    <button type="button" className="btn" onClick={() => selectNode(null)} aria-label="Clear selection">×</button>
+                  </div>
+                  <h3 style={{ margin: "8px 0 4px", fontSize: 16, lineHeight: 1.3 }}>{selectedNode.label}</h3>
+                  <div className="mono" style={{ fontSize: 11, color: "var(--text-soft)" }}>{selectedNode.id}</div>
                 </div>
-              </div>
-            )}
-          </div>
-        </div>
 
-        <div className="panel">
-          <div className="panel-header">
-            <div>
-              <h2 className="panel-title">Relationships</h2>
-              <p className="card-sub">From GET /api/graph/{`{project_id}`}/nodes/{`{node_id}`}</p>
-            </div>
-            {nodeDetail ? <span className="badge">{nodeDetail.relationships.length} links</span> : null}
-          </div>
-          <div className="panel-body">
-            {!selectedNodeId ? (
-              <EmptyState title="Select a node" detail="Relationships and neighbors load when a node is selected." />
-            ) : detailLoading ? (
-              <LoadingState label="Loading node relationships..." />
-            ) : detailError ? (
-              <ErrorState message={detailError} />
-            ) : !nodeDetail ? (
-              <EmptyState title="No details loaded" detail="Node detail response was empty." />
-            ) : nodeDetail.relationships.length === 0 ? (
-              <EmptyState title="No relationships" detail="This node has no connected edges in the graph response." />
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                <ul className="list" style={{ border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden" }}>
-                  {nodeDetail.relationships.map((r: GraphEdge) => {
-                    const otherId = r.source === nodeDetail.node.id ? r.target : r.source;
-                    const other = nodeDetail.neighbors.find((n) => n.id === otherId);
-                    const direction = r.source === nodeDetail.node.id ? "out" : "in";
-                    return (
-                      <li key={r.id} className="list-item" style={{ cursor: other ? "pointer" : "default" }} onClick={() => other && setSelectedNodeId(other.id)}>
-                        <div style={{ minWidth: 0 }}>
-                          <p className="list-title" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                            <span className="pill">{r.relation}</span>
-                            <span style={{ color: "var(--text-soft)", fontSize: 11 }}>{direction === "out" ? "→" : "←"}</span>
-                            <span>{other?.label || otherId}</span>
-                          </p>
-                          <p className="list-meta mono">{otherId}</p>
+                <div className="space4d-tabs" role="tablist">
+                  <button type="button" role="tab" aria-selected={inspectorTab === "overview"} className={`space4d-tab${inspectorTab === "overview" ? " active" : ""}`} onClick={() => setInspectorTab("overview")}>
+                    Overview
+                  </button>
+                  <button type="button" role="tab" aria-selected={inspectorTab === "connections"} className={`space4d-tab${inspectorTab === "connections" ? " active" : ""}`} onClick={() => setInspectorTab("connections")}>
+                    Connections ({nodeDetail?.relationships.length ?? 0})
+                  </button>
+                  <button type="button" role="tab" aria-selected={inspectorTab === "timeline"} className={`space4d-tab${inspectorTab === "timeline" ? " active" : ""}`} onClick={() => setInspectorTab("timeline")}>
+                    Timeline
+                  </button>
+                </div>
+
+                {inspectorTab === "overview" ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10, overflowY: "auto" }}>
+                    <div className="meta">
+                      <div>
+                        <div className="k">Layer</div>
+                        <div className="v">{layerForType(selectedNode.type)?.label || "Project Core"}</div>
+                      </div>
+                      <div>
+                        <div className="k">Timestamp</div>
+                        <div className="v">{fmt(selectedNode.timestamp)}</div>
+                      </div>
+                    </div>
+
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                      {Object.entries(selectedNode.properties || {}).slice(0, 8).map(([k, v]) => (
+                        <div key={k} style={{ fontSize: 12, borderBottom: "1px solid var(--border)", paddingBottom: 6 }}>
+                          <div style={{ color: "var(--text-soft)", textTransform: "capitalize", fontSize: 11 }}>{k.replace(/_/g, " ")}</div>
+                          <div style={{ color: "var(--text)", marginTop: 2, wordBreak: "break-word" }}>
+                            {typeof v === "string" || typeof v === "number" || typeof v === "boolean"
+                              ? String(v)
+                              : Array.isArray(v)
+                                ? `${v.length} item(s)`
+                                : v ? "Object" : "—"}
+                          </div>
                         </div>
-                        {other ? <span className="badge" style={{ color: metaFor(other.type).color, borderColor: metaFor(other.type).color + "44" }}>{metaFor(other.type).label}</span> : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-                {nodeDetail.neighbors.length > 0 ? (
-                  <div>
-                    <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8, fontWeight: 600 }}>Neighbors ({nodeDetail.neighbors.length})</div>
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                      {nodeDetail.neighbors.map((n) => (
-                        <button key={n.id} className="btn" style={{ padding: "6px 10px", fontSize: 12 }} onClick={() => selectNode(n.id)}>
-                          <span style={{ width: 8, height: 8, borderRadius: 99, background: metaFor(n.type).color, display: "inline-block" }} />
-                          <span style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{n.label}</span>
-                        </button>
                       ))}
                     </div>
+
+                    {reportId ? (
+                      <button type="button" className="btn primary" onClick={() => navigate(`/diagnosis?project=${project.id}&report=${reportId}`)}>
+                        Open Full Diagnosis Report
+                      </button>
+                    ) : null}
+
+                    <details>
+                      <summary style={{ cursor: "pointer", fontSize: 12, color: "var(--text-muted)" }}>Raw node JSON</summary>
+                      <pre className="json-pre" style={{ marginTop: 8 }}>{JSON.stringify(selectedNode.properties, null, 2)}</pre>
+                    </details>
                   </div>
-                ) : null}
-              </div>
+                ) : inspectorTab === "connections" ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10, overflowY: "auto" }}>
+                    {detailLoading ? <LoadingState label="Loading connections..." /> : detailError ? <ErrorState message={detailError} /> : !nodeDetail || nodeDetail.relationships.length === 0 ? (
+                      <EmptyState title="No connections" detail="This node has no edges in the current graph." />
+                    ) : (
+                      <>
+                        {nodeDetail.relationships.map((edge) => {
+                          const isOutgoing = edge.source === selectedNode.id;
+                          const otherId = isOutgoing ? edge.target : edge.source;
+                          const neighbor = nodeDetail.neighbors.find((n) => n.id === otherId);
+                          return (
+                            <button
+                              key={edge.id}
+                              type="button"
+                              className="btn"
+                              style={{ justifyContent: "space-between", textAlign: "left", width: "100%" }}
+                              onClick={() => selectNode(otherId)}
+                            >
+                              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {isOutgoing ? "→" : "←"} {neighbor ? neighbor.label : otherId}
+                              </span>
+                              <span className="pill">{edge.relation.replace(/_/g, " ")}</span>
+                            </button>
+                          );
+                        })}
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8, overflowY: "auto" }}>
+                    <div className="meta">
+                      <div>
+                        <div className="k">Node Created</div>
+                        <div className="v">{fmt(selectedNode.timestamp)}</div>
+                      </div>
+                    </div>
+                    {(nodeDetail?.neighbors || [])
+                      .filter((n) => n.timestamp)
+                      .sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime())
+                      .slice(0, 8)
+                      .map((n) => (
+                        <button
+                          key={n.id}
+                          type="button"
+                          className="btn"
+                          style={{ justifyContent: "space-between", textAlign: "left", width: "100%" }}
+                          onClick={() => selectNode(n.id)}
+                        >
+                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{n.label}</span>
+                          <span className="mono" style={{ fontSize: 10, color: "var(--text-soft)" }}>{fmt(n.timestamp)}</span>
+                        </button>
+                      ))}
+                    <button type="button" className="btn" onClick={() => navigate(`/timeline?project=${project.id}`)}>
+                      View Full Project Timeline
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <EmptyState title="Select a node" detail="Click any 3D cube in the Knowledge Space to inspect its details, connections, and timeline." />
             )}
-          </div>
+          </aside>
         </div>
-      </div>
+      )}
     </>
   );
 }
-
-
-

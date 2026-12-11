@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.database import get_db
@@ -39,5 +40,14 @@ def get_history(project_id: int, db: Session = Depends(get_db)):
                        "title": "AgentPlay session: " + (session.agent_tool or "unknown agent"),
                        "summary": f"{session.calls} calls, {session.errors} errors, {session.files_touched} files",
                        "timestamp": session.imported_at})
-    events.sort(key=lambda x: x["timestamp"], reverse=True)
+    def _sort_key(event: dict) -> float:
+        ts = event.get("timestamp")
+        if ts is None:
+            return 0.0
+        if isinstance(ts, datetime):
+            dt = ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+            return dt.timestamp()
+        return 0.0
+
+    events.sort(key=_sort_key, reverse=True)
     return {"project_id": project_id, "events": events}

@@ -15,6 +15,10 @@ class Project(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     sessions: Mapped[list["CodingSession"]] = relationship(back_populates="project", cascade="all, delete-orphan")
     reports: Mapped[list["DiagnosticReport"]] = relationship(back_populates="project", cascade="all, delete-orphan")
+    file_changes: Mapped[list["FileChange"]] = relationship(cascade="all, delete-orphan")
+    fixes: Mapped[list["FixRecord"]] = relationship(cascade="all, delete-orphan")
+    repositories: Mapped[list["Repository"]] = relationship(cascade="all, delete-orphan")
+    agentplay_sessions: Mapped[list["AgentPlaySession"]] = relationship(cascade="all, delete-orphan")
 
 class CodingSession(Base):
     __tablename__ = "coding_sessions"
@@ -72,6 +76,7 @@ class Repository(Base):
     remote_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     provider: Mapped[str] = mapped_column(String(50), default="git")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    scans: Mapped[list["GitScan"]] = relationship(cascade="all, delete-orphan")
 
 class GitScan(Base):
     __tablename__ = "git_scans"

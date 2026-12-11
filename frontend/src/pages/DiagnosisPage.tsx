@@ -63,6 +63,12 @@ export function DiagnosisPage({ project }: Props) {
   );
 
   useEffect(() => {
+    setSelectedReportId(null);
+    setReport(null);
+    setReportError(null);
+  }, [project?.id]);
+
+  useEffect(() => {
     if (!project?.id) return;
     let cancelled = false;
     (async () => {
@@ -168,10 +174,10 @@ export function DiagnosisPage({ project }: Props) {
       <div className="panel">
         <div className="panel-header">
           <div>
-            <h2 className="panel-title">Run Diagnosis</h2>
-            <p className="card-sub">Submit real error context to the backend diagnosis engine (LangGraph + AgentPlay-aware service). History is loaded from real report records.</p>
+            <h2 className="panel-title">Run Error Diagnosis</h2>
+            <p className="card-sub">Submit error context (logs, database events, git changes) to analyze root cause and save a diagnostic report.</p>
           </div>
-          <span className="badge info mono">POST /api/diagnose</span>
+          <span className="badge info">Diagnostic Engine</span>
         </div>
         <div className="panel-body">
           {formError ? <ErrorState message={formError} /> : null}

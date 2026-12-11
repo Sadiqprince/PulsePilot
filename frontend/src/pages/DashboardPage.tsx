@@ -1,4 +1,5 @@
-﻿import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { EmptyState } from "../components/EmptyState";
@@ -97,32 +98,43 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
   const { enabled: autoRefresh, setEnabled: setAutoRefresh, tick, refreshNow } = useAutoRefresh(15000, true);
   const [newName, setNewName] = useState("");
   const [newDescription, setNewDescription] = useState("");
+  const navigate = useNavigate();
   const [newRootPath, setNewRootPath] = useState("");
   const [creatingProject, setCreatingProject] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [graphError, setGraphError] = useState<string | null>(null);
+  const [monitoring, setMonitoring] = useState(false);
+  const [monitorMsg, setMonitorMsg] = useState<string | null>(null);
+  const loadedProjectRef = useRef<number | null>(null);
 
   const projectId = project?.id ?? null;
 
   useEffect(() => {
     if (!projectId) return;
     let cancelled = false;
+    const isInitial = loadedProjectRef.current !== projectId;
     (async () => {
-      setLoading(true);
+      if (isInitial) setLoading(true);
       setError(null);
+      setGraphError(null);
       try {
         const [r, s, e, h, g] = await Promise.all([
           api.getRepositories(projectId),
           api.getSessions(projectId),
           api.getErrors(projectId),
           api.getHistory(projectId),
-          api.getGraph(projectId).catch(() => null),
+          api.getGraph(projectId).catch((err) => {
+            if (!cancelled) setGraphError(err instanceof Error ? err.message : "Failed to load graph.");
+            return null;
+          }),
         ]);
         if (cancelled) return;
         setRepos(r);
         setSessions(s);
-        setErrors(e);
+        setErrors([...e].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()));
         setEvents(h.events || []);
         setGraph(g);
+        loadedProjectRef.current = projectId;
         setLastUpdated(new Date().toISOString());
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load dashboard data.");
@@ -132,6 +144,22 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
     })();
     return () => { cancelled = true; };
   }, [projectId, refreshKey, tick]);
+
+  const runMonitor = async () => {
+    if (!projectId) return;
+    setMonitoring(true);
+    setMonitorMsg(null);
+    setError(null);
+    try {
+      const res = await api.monitor(projectId);
+      setMonitorMsg(res.message);
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Project scan failed.");
+    } finally {
+      setMonitoring(false);
+    }
+  };
 
   const graphTimes = useMemo(() => {
     const times = (graph?.nodes || [])
@@ -243,21 +271,30 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
       <section className="hero-4d">
         <div className="hero-grid">
           <div>
-            <div className="eyebrow">4D Project Display</div>
+            <div className="eyebrow">Project Memory Overview</div>
             <h2 className="hero-title">{project.name}</h2>
             <p className="hero-desc">
-              {project.description || "A live 4-dimension view of this project: structure, relationships, state signals, and time."}
+              {project.description || "Unified view of your project's files, coding sessions, errors, fixes, and timeline."}
             </p>
             <div className="hero-meta">
-              <span className="badge info mono">project #{project.id}</span>
-              <span className="badge">{project.root_path ? "root configured" : "no root path"}</span>
-              <span className="badge">{loading ? "syncing..." : "live data"}</span>
+              <span className="badge info mono">#{project.id}</span>
+              <span className="badge">{project.root_path ? "local folder linked" : "no folder linked"}</span>
+              <span className="badge">{loading ? "syncing..." : "live"}</span>
               <span className="badge mono">created {fmtTime(project.created_at)}</span>
             </div>
+            <div className="btn-row" style={{ marginTop: 12 }}>
+              <button type="button" className="btn primary" onClick={() => navigate(`/graph?project=${project.id}`)}>
+                Open 4D Knowledge Space
+              </button>
+              <button type="button" className="btn" onClick={() => void runMonitor()} disabled={monitoring || !project.root_path} title={project.root_path ? "Scan logs, SQLite DB, and git status" : "Configure a root_path first"}>
+                {monitoring ? "Scanning..." : "Scan Project Now"}
+              </button>
+            </div>
+            {monitorMsg ? <div className="badge ok" style={{ marginTop: 10 }}>{monitorMsg}</div> : null}
             <div style={{ marginTop: 14 }} className="kv">
-              <div className="kv-k">Root path</div>
+              <div className="kv-k">Local folder</div>
               <div className="kv-v mono">{project.root_path || <span style={{ color: "var(--text-soft)" }}>Not configured</span>}</div>
-              <div className="kv-k">Structure inventory</div>
+              <div className="kv-k">Inventory</div>
               <div className="kv-v">{loading ? "—" : `${repos.length} repos · ${sessions.length} sessions · ${errors.length} diagnoses`}</div>
               <div className="kv-k">Latest diagnosis</div>
               <div className="kv-v">{latestDiagnosis ? latestDiagnosis.likely_cause : <span style={{ color: "var(--text-soft)" }}>No diagnoses yet</span>}</div>
@@ -268,28 +305,28 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
 
           <div className="dimension-grid">
             <div className="dim-card">
-              <div className="dim-k"><span className="dim-dot" style={{ background: "#5eead4" }} />D1 Structure</div>
-              <div className="dim-name">Project shape</div>
+              <div className="dim-k"><span className="dim-dot" style={{ background: "#5eead4" }} />Structure</div>
+              <div className="dim-name">Tracked Nodes</div>
               <div className="dim-value">{loading ? "-" : structureCount}</div>
-              <div className="dim-meta">Graph nodes across repos, sessions, files, fixes, scans, and reports.</div>
+              <div className="dim-meta">Repos, sessions, files, fixes, scans, and diagnostic reports.</div>
             </div>
             <div className="dim-card">
-              <div className="dim-k"><span className="dim-dot" style={{ background: "#60a5fa", boxShadow: "0 0 0 4px rgba(96,165,250,.08)" }} />D2 Relations</div>
+              <div className="dim-k"><span className="dim-dot" style={{ background: "#60a5fa", boxShadow: "0 0 0 4px rgba(96,165,250,.08)" }} />Relationships</div>
               <div className="dim-name">Connections</div>
               <div className="dim-value">{loading ? "-" : relationCount}</div>
-              <div className="dim-meta">Real edges linking project memory (contains, scanned, modified, applied_to...).</div>
+              <div className="dim-meta">Links connecting commits, files, errors, and fixes.</div>
             </div>
             <div className="dim-card">
-              <div className="dim-k"><span className="dim-dot" style={{ background: "#fbbf24", boxShadow: "0 0 0 4px rgba(251,191,36,.08)" }} />D3 State</div>
-              <div className="dim-name">Live signals</div>
+              <div className="dim-k"><span className="dim-dot" style={{ background: "#fbbf24", boxShadow: "0 0 0 4px rgba(251,191,36,.08)" }} />Health State</div>
+              <div className="dim-name">Diagnoses</div>
               <div className="dim-value">{loading ? "-" : errors.length}</div>
-              <div className="dim-meta">Diagnoses recorded. Latest confidence: {latestDiagnosis?.confidence != null ? `${Math.round(latestDiagnosis.confidence * 100)}%` : "-"}.</div>
+              <div className="dim-meta">Recorded errors. Latest confidence: {latestDiagnosis?.confidence != null ? `${Math.round(latestDiagnosis.confidence * 100)}%` : "-"}.</div>
             </div>
             <div className="dim-card">
-              <div className="dim-k"><span className="dim-dot" style={{ background: "#a78bfa", boxShadow: "0 0 0 4px rgba(167,139,250,.08)" }} />D4 Time</div>
-              <div className="dim-name">History depth</div>
+              <div className="dim-k"><span className="dim-dot" style={{ background: "#a78bfa", boxShadow: "0 0 0 4px rgba(167,139,250,.08)" }} />History (4th Dim)</div>
+              <div className="dim-name">Timeline Events</div>
               <div className="dim-value">{loading ? "-" : events.length}</div>
-              <div className="dim-meta">Timeline/history events. {timePoints} graph timestamp points available for replay.</div>
+              <div className="dim-meta">{timePoints} timestamped snapshots available for 4D replay.</div>
             </div>
           </div>
         </div>
@@ -299,8 +336,8 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
         <div className="panel">
           <div className="panel-header">
             <div>
-              <h2 className="panel-title">Structural map (D1 + D2 + D4)</h2>
-              <p className="card-sub">Real project graph rendered as a spatial map. Use time to reveal structure. {lastUpdated ? `Updated ${new Date(lastUpdated).toLocaleTimeString()}.` : ""}</p>
+              <h2 className="panel-title">Project Map Preview</h2>
+              <p className="card-sub">Spatial preview of project memory. {lastUpdated ? `Updated ${new Date(lastUpdated).toLocaleTimeString()}.` : ""}</p>
             </div>
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
               <span className="badge info">{filteredGraph ? `${filteredGraph.nodes.length} nodes / ${filteredGraph.edges.length} edges` : "no graph"}</span>
@@ -309,7 +346,7 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
             </div>
           </div>
           <div className="panel-body">
-            {loading ? <LoadingState label="Loading project structure..." /> : !graph || graph.nodes.length === 0 ? (
+            {graphError ? <ErrorState message={graphError} onRetry={() => setRefreshKey((k) => k + 1)} /> : loading ? <LoadingState label="Loading project structure..." /> : !graph || graph.nodes.length === 0 ? (
               <EmptyState title="No graph structure yet" detail="Connect a repository, run a scan, or record sessions/diagnoses to build the project structure." />
             ) : (
               <>
@@ -400,17 +437,30 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
         <div className="panel">
           <div className="panel-header">
             <div>
-              <h2 className="panel-title">State signals (D3)</h2>
-              <p className="card-sub">Real diagnosis signals for the selected project</p>
+              <h2 className="panel-title">Recent Diagnoses</h2>
+              <p className="card-sub">Click any diagnosis to inspect root-cause evidence</p>
             </div>
             <span className="badge">{errors.length} total</span>
           </div>
           {loading ? <div className="panel-body"><LoadingState label="Loading diagnoses..." /></div> : errors.length === 0 ? (
-            <div className="panel-body"><EmptyState title="No diagnoses yet" detail="Run a diagnosis from the Diagnosis page to see evidence and confidence signals here." /></div>
+            <div className="panel-body"><EmptyState title="No diagnoses yet" detail="Run a diagnosis from the Error Diagnosis page to see evidence and confidence signals here." /></div>
           ) : (
             <ul className="list">
               {errors.slice(0, 6).map((e) => (
-                <li className="list-item" key={e.id}>
+                <li
+                  className="list-item"
+                  key={e.id}
+                  role="button"
+                  tabIndex={0}
+                  style={{ cursor: "pointer" }}
+                  onClick={() => navigate(`/diagnosis?project=${project.id}&report=${e.id}`)}
+                  onKeyDown={(ev) => {
+                    if (ev.key === "Enter" || ev.key === " ") {
+                      ev.preventDefault();
+                      navigate(`/diagnosis?project=${project.id}&report=${e.id}`);
+                    }
+                  }}
+                >
                   <div style={{ minWidth: 0 }}>
                     <p className="list-title">{e.likely_cause}</p>
                     <p className="list-meta">{e.error_message}</p>
@@ -431,8 +481,8 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
       <div className="panel">
         <div className="panel-header">
           <div>
-            <h2 className="panel-title">Recent activity (D4)</h2>
-            <p className="card-sub">Combined project history from real backend events</p>
+            <h2 className="panel-title">Recent Activity</h2>
+            <p className="card-sub">Combined project history across sessions, scans, fixes, and diagnoses</p>
           </div>
           <span className="badge">{events.length} events</span>
         </div>
