@@ -140,11 +140,11 @@ export function DashboardPage({
       ["file_change", "agentplay_file", "repository", "commit"].includes(n.type)
     ).length;
     const raw = [
-      { label: "Features", count: features.length, color: "#882ECA" },
-      { label: "Decisions & Sessions", count: decisions.length + sessions.length, color: "#61D29A" },
-      { label: "Fixes", count: fixes.length, color: "#B495A4" },
-      { label: "Files & Commits", count: fileNodes, color: "#7c93ff" },
-      { label: "Errors", count: errors.length, color: "#fda4af" },
+      { label: "Features", count: features.length, color: "#4B49AC" },
+      { label: "Decisions & Sessions", count: decisions.length + sessions.length, color: "#7DA0FA" },
+      { label: "Fixes", count: fixes.length, color: "#7978E9" },
+      { label: "Files & Commits", count: fileNodes, color: "#98BDFF" },
+      { label: "Errors", count: errors.length, color: "#F3797E" },
     ];
     const total = raw.reduce((acc, item) => acc + item.count, 0);
     const radius = 56;
@@ -167,10 +167,10 @@ export function DashboardPage({
     const suggested = fixes.filter((f) => f.status === "suggested").length;
     const rejected = fixes.filter((f) => f.status === "rejected").length;
     const items = [
-      { label: "Applied Fixes", count: applied, color: "#61D29A" },
-      { label: "Pending Fixes", count: suggested, color: "#882ECA" },
-      { label: "Rejected Fixes", count: rejected, color: "#B495A4" },
-      { label: "Errors Found", count: errors.length, color: "#fda4af" },
+      { label: "Applied Fixes", count: applied, color: "#4B49AC" },
+      { label: "Pending Fixes", count: suggested, color: "#7DA0FA" },
+      { label: "Rejected Fixes", count: rejected, color: "#98BDFF" },
+      { label: "Errors Found", count: errors.length, color: "#F3797E" },
     ];
     const max = Math.max(1, ...items.map((i) => i.count));
     return items.map((i) => ({ ...i, widthPct: Math.round((i.count / max) * 100) }));
@@ -304,29 +304,29 @@ export function DashboardPage({
         {monitorMsg ? <div style={{ padding: "0 18px 14px" }}><span className="badge ok">{monitorMsg}</span></div> : null}
       </div>
 
-      {/* 4 Clean KPI Tiles */}
+      {/* 4 Skydash Gradient KPI Tiles */}
       <div className="grid-cards">
-        <div className="card">
-          <div className="stat-label" style={{ color: "#fda4af" }}>Errors Found</div>
+        <div className="kpi-tile" style={{ background: "linear-gradient(135deg, #7DA0FA 0%, #98BDFF 100%)" }}>
+          <div className="stat-label">Files & Repos</div>
+          <div className="stat-value">{loading ? "—" : fileNodeCount}</div>
+          <div className="stat-meta">{repos.length} connected repositor{repos.length === 1 ? "y" : "ies"}</div>
+        </div>
+        <div className="kpi-tile" style={{ background: "linear-gradient(135deg, #4B49AC 0%, #6866C7 100%)" }}>
+          <div className="stat-label">Fixes Applied</div>
+          <div className="stat-value">{loading ? "—" : `${appliedFixesCount} / ${fixes.length}`}</div>
+          <div className="stat-meta">{fixes.length - appliedFixesCount} pending or reviewed</div>
+        </div>
+        <div className="kpi-tile" style={{ background: "linear-gradient(135deg, #7978E9 0%, #9392F2 100%)" }}>
+          <div className="stat-label">Sessions & Events</div>
+          <div className="stat-value">{loading ? "—" : events.length}</div>
+          <div className="stat-meta">{sessions.length} sessions · {features.length} features</div>
+        </div>
+        <div className="kpi-tile" style={{ background: "linear-gradient(135deg, #F3797E 0%, #F79498 100%)" }}>
+          <div className="stat-label">Errors Found</div>
           <div className="stat-value">{loading ? "—" : errors.length}</div>
           <div className="stat-meta">
             {latestError?.confidence != null ? `Latest confidence: ${Math.round(latestError.confidence * 100)}%` : "No errors recorded"}
           </div>
-        </div>
-        <div className="card">
-          <div className="stat-label" style={{ color: "#61D29A" }}>Fixes Applied</div>
-          <div className="stat-value">{loading ? "—" : `${appliedFixesCount} / ${fixes.length}`}</div>
-          <div className="stat-meta">{fixes.length - appliedFixesCount} pending or reviewed</div>
-        </div>
-        <div className="card">
-          <div className="stat-label" style={{ color: "#B495A4" }}>Files & Repos</div>
-          <div className="stat-value">{loading ? "—" : fileNodeCount}</div>
-          <div className="stat-meta">{repos.length} connected repositor{repos.length === 1 ? "y" : "ies"}</div>
-        </div>
-        <div className="card">
-          <div className="stat-label" style={{ color: "#d6b4fc" }}>Sessions & Events</div>
-          <div className="stat-value">{loading ? "—" : events.length}</div>
-          <div className="stat-meta">{sessions.length} sessions · {features.length} features</div>
         </div>
       </div>
 

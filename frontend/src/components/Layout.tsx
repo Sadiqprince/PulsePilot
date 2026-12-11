@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { api } from "../api/client";
 import type { Project } from "../types/api";
@@ -56,6 +56,14 @@ export function Layout({ projects, selectedProjectId, onSelectProject, onProject
   const [editRoot, setEditRoot] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
   const [editErr, setEditErr] = useState<string | null>(null);
+  const [theme, setTheme] = useState<"light" | "dark">(() =>
+    localStorage.getItem("pulsepilot.theme") === "dark" ? "dark" : "light"
+  );
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    localStorage.setItem("pulsepilot.theme", theme);
+  }, [theme]);
 
   const openEditModal = () => {
     if (!selected) return;
@@ -165,6 +173,14 @@ export function Layout({ projects, selectedProjectId, onSelectProject, onProject
             </div>
           </div>
           <div className="topbar-right">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+              title="Toggle Light / Dark theme"
+            >
+              {theme === "light" ? "Dark" : "Light"}
+            </button>
             <span className={apiBadge.cls}>{apiBadge.text}</span>
             <div className="project-select-wrap">
               <label htmlFor="project-select">Project</label>

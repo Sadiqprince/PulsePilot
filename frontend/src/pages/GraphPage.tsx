@@ -23,7 +23,7 @@ const LAYERS: LayerDef[] = [
     key: "features",
     label: "Features Layer",
     subtitle: "Planned & active features",
-    color: "#882ECA",
+    color: "#4B49AC",
     types: ["feature"],
     planeIndex: 0,
   },
@@ -31,7 +31,7 @@ const LAYERS: LayerDef[] = [
     key: "decisions",
     label: "Decisions Layer",
     subtitle: "Architecture decisions & sessions",
-    color: "#7c93ff",
+    color: "#7978E9",
     types: ["decision", "coding_session", "agentplay_session", "agentplay_event"],
     planeIndex: 1,
   },
@@ -39,7 +39,7 @@ const LAYERS: LayerDef[] = [
     key: "fixes",
     label: "Fixes Layer",
     subtitle: "Suggested & applied fixes",
-    color: "#61D29A",
+    color: "#16A34A",
     types: ["fix"],
     planeIndex: 2,
   },
@@ -47,7 +47,7 @@ const LAYERS: LayerDef[] = [
     key: "files",
     label: "Files Layer",
     subtitle: "Files, repos & commits",
-    color: "#B495A4",
+    color: "#7DA0FA",
     types: ["file_change", "agentplay_file", "repository", "git_scan", "commit"],
     planeIndex: 3,
   },
@@ -55,26 +55,26 @@ const LAYERS: LayerDef[] = [
     key: "errors",
     label: "Errors Layer",
     subtitle: "Diagnostic reports & issues",
-    color: "#fda4af",
+    color: "#F3797E",
     types: ["diagnostic_report"],
     planeIndex: 4,
   },
 ];
 
 const TYPE_COLORS: Record<string, string> = {
-  project: "#61D29A",
-  feature: "#882ECA",
-  decision: "#7c93ff",
-  coding_session: "#9ea8ff",
-  agentplay_session: "#b983ff",
-  agentplay_event: "#d6b4fc",
-  repository: "#B495A4",
-  git_scan: "#7c93ff",
-  commit: "#c2c4e2",
-  fix: "#61D29A",
-  file_change: "#B495A4",
-  agentplay_file: "#d4b2c2",
-  diagnostic_report: "#fda4af",
+  project: "#4B49AC",
+  feature: "#4B49AC",
+  decision: "#7978E9",
+  coding_session: "#7DA0FA",
+  agentplay_session: "#7978E9",
+  agentplay_event: "#98BDFF",
+  repository: "#7DA0FA",
+  git_scan: "#98BDFF",
+  commit: "#7DA0FA",
+  fix: "#16A34A",
+  file_change: "#7DA0FA",
+  agentplay_file: "#98BDFF",
+  diagnostic_report: "#F3797E",
 };
 
 function colorFor(type: string) {
@@ -595,8 +595,8 @@ export function GraphPage({ project }: Props) {
                         y={3}
                         fontSize={isProject ? "12" : "10.5"}
                         fontWeight={isSelected || isProject ? 700 : 500}
-                        fill={isSelected ? "#ffffff" : "#d8e3ee"}
-                        style={{ fontFamily: "var(--sans)", paintOrder: "stroke", stroke: "#080c16", strokeWidth: "3px" }}
+                        fill={isSelected ? "var(--accent)" : "var(--text)"}
+                        style={{ fontFamily: "var(--sans)", paintOrder: "stroke", stroke: "var(--bg-elev)", strokeWidth: "3px" }}
                       >
                         {short(node.label, isProject ? 28 : 22)}
                       </text>
