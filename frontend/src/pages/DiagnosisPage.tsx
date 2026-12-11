@@ -15,7 +15,7 @@ function linesToArray(value: string): string[] {
 }
 
 function fmt(value: string | null | undefined) {
-  if (!value) return "—";
+  if (!value) return "-";
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
 }

@@ -26,7 +26,7 @@ function metaFor(type: string) {
 }
 
 function fmt(value: string | null | undefined) {
-  if (!value) return "—";
+  if (!value) return "-";
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
 }
@@ -259,9 +259,9 @@ export function GraphPage({ project }: Props) {
                   <span style={{ fontSize: 11, color: "var(--text-soft)" }}>now</span>
                 </div>
                 <div className="timebar-meta">
-                  <span>{timePoints.length > 0 ? new Date(timePoints[0]).toLocaleDateString() : "—"}</span>
+                  <span>{timePoints.length > 0 ? new Date(timePoints[0]).toLocaleDateString() : "-"}</span>
                   <span>{timePoints.length > 0 ? `${Math.max(1, Math.round((timeIndex / 100) * timePoints.length))}/${timePoints.length} time points · undated structural nodes stay visible` : "Timestamped graph nodes will enable time replay"}</span>
-                  <span>{timePoints.length > 0 ? new Date(timePoints[timePoints.length - 1]).toLocaleDateString() : "—"}</span>
+                  <span>{timePoints.length > 0 ? new Date(timePoints[timePoints.length - 1]).toLocaleDateString() : "-"}</span>
                 </div>
               </div>
 
@@ -445,5 +445,6 @@ export function GraphPage({ project }: Props) {
     </>
   );
 }
+
 
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { api } from "./api/client";
 import { Layout } from "./components/Layout";
@@ -62,6 +62,17 @@ export function App() {
     setReloadKey((k) => k + 1);
   };
 
+  const handleProjectCreated = (project: Project) => {
+    setProjects((prev) => {
+      const exists = prev.some((p) => p.id === project.id);
+      const next = exists ? prev.map((p) => (p.id === project.id ? project : p)) : [project, ...prev];
+      return next.sort((a, b) => a.name.localeCompare(b.name));
+    });
+    setSelectedProjectId(project.id);
+    setBackendStatus("ok");
+    setProjectError(null);
+  };
+
   return (
     <Routes>
       <Route
@@ -85,6 +96,7 @@ export function App() {
               projectError={projectError}
               backendStatus={backendStatus}
               onRetryProjects={retryProjects}
+                onProjectCreated={handleProjectCreated}
             />
           }
         />
@@ -97,3 +109,5 @@ export function App() {
     </Routes>
   );
 }
+
+

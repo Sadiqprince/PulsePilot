@@ -11,6 +11,7 @@ type Props = {
   projectError: string | null;
   backendStatus: "unknown" | "ok" | "down";
   onRetryProjects: () => void;
+  onProjectCreated: (project: Project) => void;
 };
 
 const TYPE_COLORS: Record<string, string> = {
@@ -32,7 +33,7 @@ function colorFor(type: string) {
 }
 
 function fmtTime(value: string | null | undefined) {
-  if (!value) return "—";
+  if (!value) return "-";
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return value;
   return d.toLocaleString();
@@ -81,7 +82,7 @@ function layoutPreview(graph: GraphResponse | null, w: number, h: number): { nod
   return { nodes: out, edges };
 }
 
-export function DashboardPage({ project, loadingProjects, projectError, backendStatus, onRetryProjects }: Props) {
+export function DashboardPage({ project, loadingProjects, projectError, backendStatus, onRetryProjects, onProjectCreated }: Props) {
   const [repos, setRepos] = useState<Repository[]>([]);
   const [sessions, setSessions] = useState<CodingSession[]>([]);
   const [errors, setErrors] = useState<ErrorSummary[]>([]);
@@ -91,6 +92,11 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [timeIndex, setTimeIndex] = useState(100);
+  const [newName, setNewName] = useState("");
+  const [newDescription, setNewDescription] = useState("");
+  const [newRootPath, setNewRootPath] = useState("");
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
 
   const projectId = project?.id ?? null;
 
@@ -161,10 +167,60 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
     return [...counts.entries()].sort((a, b) => b[1] - a[1]);
   }, [graph]);
 
+  const createProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newName.trim();
+    if (!name) { setCreateError("Project name is required."); return; }
+    setCreatingProject(true);
+    setCreateError(null);
+    try {
+      const created = await api.createProject({
+        name,
+        description: newDescription.trim() || null,
+        root_path: newRootPath.trim() || null,
+      });
+      onProjectCreated(created);
+      setNewName(""); setNewDescription(""); setNewRootPath("");
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : "Failed to create project.");
+    } finally {
+      setCreatingProject(false);
+    }
+  };
+
   if (loadingProjects) return <LoadingState label="Loading projects..." />;
   if (projectError) return <ErrorState message={projectError} onRetry={onRetryProjects} />;
   if (!project) {
-    return <EmptyState title="No project selected" detail="Create a project via the backend API (/docs) or select one from the project picker to view the 4D project display." />;
+    return (
+      <div className="panel">
+        <div className="panel-header">
+          <div>
+            <h2 className="panel-title">Create your first project</h2>
+            <p className="card-sub">Onboarding: create a project (real POST /api/projects), then connect a repo and scan it.</p>
+          </div>
+          <span className="badge info">onboarding</span>
+        </div>
+        <div className="panel-body">
+          {createError ? <ErrorState message={createError} /> : null}
+          <form onSubmit={createProject} style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) auto", gap: 12, alignItems: "end" }}>
+            <div className="form-field">
+              <label htmlFor="p-name">Project name *</label>
+              <input id="p-name" className="input" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="My Project" />
+            </div>
+            <div className="form-field">
+              <label htmlFor="p-desc">Description (optional)</label>
+              <input id="p-desc" className="input" value={newDescription} onChange={(e) => setNewDescription(e.target.value)} placeholder="What this project is" />
+            </div>
+            <div className="form-field">
+              <label htmlFor="p-root">Root path (optional)</label>
+              <input id="p-root" className="input mono" value={newRootPath} onChange={(e) => setNewRootPath(e.target.value)} placeholder="C:\\path\\to\\project" />
+            </div>
+            <button className="btn primary" type="submit" disabled={creatingProject}>{creatingProject ? "Creating..." : "Create project"}</button>
+          </form>
+          <div className="help" style={{ marginTop: 10 }}>After creating: go to Repositories to connect a local Git repo and run a scan. The 4D graph will populate from real scan/session/diagnosis data.</div>
+        </div>
+      </div>
+    );
   }
 
   const latestDiagnosis = errors[0];
@@ -210,25 +266,25 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
             <div className="dim-card">
               <div className="dim-k"><span className="dim-dot" style={{ background: "#5eead4" }} />D1 Structure</div>
               <div className="dim-name">Project shape</div>
-              <div className="dim-value">{loading ? "—" : structureCount}</div>
+              <div className="dim-value">{loading ? "-" : structureCount}</div>
               <div className="dim-meta">Graph nodes across repos, sessions, files, fixes, scans, and reports.</div>
             </div>
             <div className="dim-card">
               <div className="dim-k"><span className="dim-dot" style={{ background: "#60a5fa", boxShadow: "0 0 0 4px rgba(96,165,250,.08)" }} />D2 Relations</div>
               <div className="dim-name">Connections</div>
-              <div className="dim-value">{loading ? "—" : relationCount}</div>
+              <div className="dim-value">{loading ? "-" : relationCount}</div>
               <div className="dim-meta">Real edges linking project memory (contains, scanned, modified, applied_to...).</div>
             </div>
             <div className="dim-card">
               <div className="dim-k"><span className="dim-dot" style={{ background: "#fbbf24", boxShadow: "0 0 0 4px rgba(251,191,36,.08)" }} />D3 State</div>
               <div className="dim-name">Live signals</div>
-              <div className="dim-value">{loading ? "—" : errors.length}</div>
-              <div className="dim-meta">Diagnoses recorded. Latest confidence: {latestDiagnosis?.confidence != null ? `${Math.round(latestDiagnosis.confidence * 100)}%` : "—"}.</div>
+              <div className="dim-value">{loading ? "-" : errors.length}</div>
+              <div className="dim-meta">Diagnoses recorded. Latest confidence: {latestDiagnosis?.confidence != null ? `${Math.round(latestDiagnosis.confidence * 100)}%` : "-"}.</div>
             </div>
             <div className="dim-card">
               <div className="dim-k"><span className="dim-dot" style={{ background: "#a78bfa", boxShadow: "0 0 0 4px rgba(167,139,250,.08)" }} />D4 Time</div>
               <div className="dim-name">History depth</div>
-              <div className="dim-value">{loading ? "—" : events.length}</div>
+              <div className="dim-value">{loading ? "-" : events.length}</div>
               <div className="dim-meta">Timeline/history events. {timePoints} graph timestamp points available for replay.</div>
             </div>
           </div>
@@ -323,9 +379,9 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
                     <span style={{ fontSize: 11, color: "var(--text-soft)" }}>now</span>
                   </div>
                   <div className="timebar-meta">
-                    <span>{graphTimes.length > 0 ? new Date(graphTimes[0]).toLocaleDateString() : "—"}</span>
+                    <span>{graphTimes.length > 0 ? new Date(graphTimes[0]).toLocaleDateString() : "-"}</span>
                     <span>{graphTimes.length > 0 ? `${Math.max(1, Math.round((timeIndex / 100) * graphTimes.length))}/${graphTimes.length} time points` : "timestamped nodes will enable replay"}</span>
-                    <span>{graphTimes.length > 0 ? new Date(graphTimes[graphTimes.length - 1]).toLocaleDateString() : "—"}</span>
+                    <span>{graphTimes.length > 0 ? new Date(graphTimes[graphTimes.length - 1]).toLocaleDateString() : "-"}</span>
                   </div>
                 </div>
               </>
@@ -353,7 +409,7 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
                   </div>
                   <div style={{ textAlign: "right" }}>
                     <span className={`badge ${e.confidence != null && e.confidence >= 0.7 ? "ok" : e.confidence != null ? "warn" : ""}`}>
-                      {e.confidence != null ? `${Math.round(e.confidence * 100)}%` : "—"}
+                      {e.confidence != null ? `${Math.round(e.confidence * 100)}%` : "-"}
                     </span>
                     <div className="list-right" style={{ marginTop: 6 }}>{fmtTime(e.created_at)}</div>
                   </div>
@@ -394,3 +450,6 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
     </>
   );
 }
+
+
+
