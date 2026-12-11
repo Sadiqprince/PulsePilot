@@ -20,12 +20,6 @@ function readProjectParam(raw: string | null): number | null {
 export function App() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedProjectId, setSelectedProjectId] = useState<number | null>(() => {
-    const fromUrl = readProjectParam(new URLSearchParams(window.location.search).get("project"));
-    if (fromUrl) return fromUrl;
-    const raw = localStorage.getItem(PROJECT_KEY);
-    return readProjectParam(raw);
-  });
   const [loadingProjects, setLoadingProjects] = useState(true);
   const [projectError, setProjectError] = useState<string | null>(null);
   const [backendStatus, setBackendStatus] = useState<"unknown" | "ok" | "down">("unknown");
@@ -40,10 +34,6 @@ export function App() {
         setBackendStatus(health?.status === "ok" ? "ok" : "down");
         setProjects(list);
         setProjectError(null);
-        setSelectedProjectId((prev) => {
-          if (prev && list.some((p) => p.id === prev)) return prev;
-          return list[0]?.id ?? null;
-        });
       } catch (e) {
         if (cancelled) return;
         setBackendStatus("down");
@@ -58,27 +48,26 @@ export function App() {
     };
   }, [reloadKey]);
 
-  useEffect(() => {
-    if (selectedProjectId) localStorage.setItem(PROJECT_KEY, String(selectedProjectId));
-  }, [selectedProjectId]);
+  const urlProjectId = readProjectParam(searchParams.get("project"));
 
-  // Sync selected project into URL (preserve other params like node/report)
-  useEffect(() => {
-    const current = readProjectParam(searchParams.get("project"));
-    if (selectedProjectId && current !== selectedProjectId) {
-      const next = new URLSearchParams(searchParams);
-      next.set("project", String(selectedProjectId));
-      setSearchParams(next, { replace: true });
-    }
-  }, [selectedProjectId, searchParams, setSearchParams]);
+  const selectedProjectId = useMemo(() => {
+    if (projects.length === 0) return null;
+    if (urlProjectId && projects.some((p) => p.id === urlProjectId)) return urlProjectId;
+    const stored = readProjectParam(localStorage.getItem(PROJECT_KEY));
+    if (stored && projects.some((p) => p.id === stored)) return stored;
+    return projects[0].id;
+  }, [projects, urlProjectId]);
 
-  // If URL project param changes (deep link / nav), adopt it
   useEffect(() => {
-    const fromUrl = readProjectParam(searchParams.get("project"));
-    if (fromUrl && fromUrl !== selectedProjectId && projects.some((p) => p.id === fromUrl)) {
-      setSelectedProjectId(fromUrl); // eslint-disable-line react-hooks/set-state-in-effect
+    if (selectedProjectId) {
+      localStorage.setItem(PROJECT_KEY, String(selectedProjectId));
+      if (urlProjectId !== selectedProjectId) {
+        const next = new URLSearchParams(searchParams);
+        next.set("project", String(selectedProjectId));
+        setSearchParams(next, { replace: true });
+      }
     }
-  }, [searchParams, projects, selectedProjectId]);
+  }, [selectedProjectId, urlProjectId, searchParams, setSearchParams]);
 
   const selectedProject = useMemo(() => projects.find((p) => p.id === selectedProjectId) || null, [projects, selectedProjectId]);
 
@@ -89,10 +78,9 @@ export function App() {
   };
 
   const onSelectProject = (id: number) => {
-    setSelectedProjectId(id);
+    localStorage.setItem(PROJECT_KEY, String(id));
     const next = new URLSearchParams(searchParams);
     next.set("project", String(id));
-    // project switch invalidates node/report context
     next.delete("node");
     next.delete("report");
     setSearchParams(next, { replace: true });
@@ -104,7 +92,7 @@ export function App() {
       const next = exists ? prev.map((p) => (p.id === project.id ? project : p)) : [project, ...prev];
       return next.sort((a, b) => a.name.localeCompare(b.name));
     });
-    setSelectedProjectId(project.id);
+    localStorage.setItem(PROJECT_KEY, String(project.id));
     const next = new URLSearchParams(searchParams);
     next.set("project", String(project.id));
     next.delete("node");
@@ -112,6 +100,23 @@ export function App() {
     setSearchParams(next, { replace: true });
     setBackendStatus("ok");
     setProjectError(null);
+  };
+
+  const handleProjectDeleted = (deletedId: number) => {
+    const remaining = projects.filter((p) => p.id !== deletedId);
+    const nextId = remaining[0]?.id ?? null;
+    setProjects(remaining);
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextId) {
+      localStorage.setItem(PROJECT_KEY, String(nextId));
+      nextParams.set("project", String(nextId));
+    } else {
+      localStorage.removeItem(PROJECT_KEY);
+      nextParams.delete("project");
+    }
+    nextParams.delete("node");
+    nextParams.delete("report");
+    setSearchParams(nextParams, { replace: true });
   };
 
   return (
@@ -123,6 +128,7 @@ export function App() {
             selectedProjectId={selectedProjectId}
             onSelectProject={onSelectProject}
             onProjectCreated={handleProjectCreated}
+            onProjectDeleted={handleProjectDeleted}
             loadingProjects={loadingProjects}
             apiBase={api.baseUrl}
             backendStatus={backendStatus}

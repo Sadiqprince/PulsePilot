@@ -62,6 +62,11 @@ class PulsePilotAPITests(unittest.TestCase):
         self.assertEqual(listed.status_code, 200)
         self.assertTrue(any(p["id"] == project_id for p in listed.json()))
 
+        deleted = self.client.delete(f"/api/projects/{project_id}")
+        self.assertEqual(deleted.status_code, 200)
+        self.assertTrue(deleted.json()["deleted"])
+        self.assertEqual(self.client.get(f"/api/projects/{project_id}").status_code, 404)
+
     def test_sessions_fixes_and_diagnosis_isolation(self):
         project_id = self.client.post(
             "/api/projects",

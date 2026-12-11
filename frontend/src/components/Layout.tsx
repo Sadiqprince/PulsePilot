@@ -8,6 +8,7 @@ type Props = {
   selectedProjectId: number | null;
   onSelectProject: (id: number) => void;
   onProjectCreated: (project: Project) => void;
+  onProjectDeleted: (id: number) => void;
   loadingProjects: boolean;
   apiBase: string;
   backendStatus: "unknown" | "ok" | "down";
@@ -31,19 +32,37 @@ function titleForPath(pathname: string): { title: string; sub: string } {
   return { title: "Overview", sub: "Project memory, recent errors, repository state, and activity." };
 }
 
-export function Layout({ projects, selectedProjectId, onSelectProject, onProjectCreated, loadingProjects, apiBase, backendStatus }: Props) {
+export function Layout({ projects, selectedProjectId, onSelectProject, onProjectCreated, onProjectDeleted, loadingProjects, apiBase, backendStatus }: Props) {
   const location = useLocation();
   const { title, sub } = titleForPath(location.pathname);
   const selected = projects.find((p) => p.id === selectedProjectId) || null;
-  const apiBadge = backendStatus === "ok" ? { cls: "badge ok", text: "API connected" } : backendStatus === "down" ? { cls: "badge err", text: "API unreachable" } : { cls: "badge", text: "API status unknown" };
+  const apiBadge = backendStatus === "ok" ? { cls: "badge ok", text: "Connected" } : backendStatus === "down" ? { cls: "badge err", text: "Offline" } : { cls: "badge", text: "Checking..." };
   const search = location.search;
 
   const [showNewProject, setShowNewProject] = useState(false);
+  const [showDeleteProject, setShowDeleteProject] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteErr, setDeleteErr] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [newRoot, setNewRoot] = useState("");
   const [creating, setCreating] = useState(false);
   const [createErr, setCreateErr] = useState<string | null>(null);
+
+  const handleDelete = async () => {
+    if (!selected) return;
+    setDeleting(true);
+    setDeleteErr(null);
+    try {
+      await api.deleteProject(selected.id);
+      onProjectDeleted(selected.id);
+      setShowDeleteProject(false);
+    } catch (err) {
+      setDeleteErr(err instanceof Error ? err.message : "Failed to delete project.");
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
@@ -72,10 +91,10 @@ export function Layout({ projects, selectedProjectId, onSelectProject, onProject
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-mark" aria-hidden="true" />
+          <img src="/favicon.svg" alt="" width={32} height={32} style={{ borderRadius: 8, flexShrink: 0 }} />
           <div>
             <div className="brand-name">PulsePilot</div>
-            <span className="brand-sub">PROJECT MEMORY / DIAGNOSTICS</span>
+            <span className="brand-sub">Project Memory</span>
           </div>
         </div>
 
@@ -130,8 +149,12 @@ export function Layout({ projects, selectedProjectId, onSelectProject, onProject
                 )}
               </select>
             </div>
-            {selected?.root_path ? <span className="badge info mono" title={selected.root_path}>root configured</span> : <span className="badge">no root path</span>}
             <button type="button" className="btn primary" onClick={() => setShowNewProject(true)}>+ New Project</button>
+            {selected ? (
+              <button type="button" className="btn" style={{ color: "var(--danger)", borderColor: "rgba(253,164,175,0.3)" }} onClick={() => { setDeleteErr(null); setShowDeleteProject(true); }}>
+                Delete
+              </button>
+            ) : null}
           </div>
         </header>
 
@@ -172,6 +195,31 @@ export function Layout({ projects, selectedProjectId, onSelectProject, onProject
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {showDeleteProject && selected ? (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="del-project-title">
+          <div className="modal-card">
+            <div className="panel-header">
+              <div>
+                <h2 id="del-project-title" className="panel-title">Delete Project</h2>
+                <p className="card-sub">This permanently removes the project and its saved memory.</p>
+              </div>
+              <button type="button" className="btn" onClick={() => setShowDeleteProject(false)}>Close</button>
+            </div>
+            <div className="panel-body">
+              {deleteErr ? <div className="state-box err" style={{ marginBottom: 12 }}>{deleteErr}</div> : null}
+              <p style={{ margin: "0 0 16px", fontSize: 14, color: "var(--text)" }}>
+                Are you sure you want to delete <strong>{selected.name}</strong> (#{selected.id})?
+              </p>
+              <div className="btn-row" style={{ justifyContent: "flex-end" }}>
+                <button type="button" className="btn" onClick={() => setShowDeleteProject(false)} disabled={deleting}>Cancel</button>
+                <button type="button" className="btn" style={{ background: "rgba(253,164,175,0.16)", color: "var(--danger)", borderColor: "rgba(253,164,175,0.4)" }} onClick={() => void handleDelete()} disabled={deleting}>
+                  {deleting ? "Deleting..." : "Delete Project"}
+                </button>
+              </div>
             </div>
           </div>
         </div>
