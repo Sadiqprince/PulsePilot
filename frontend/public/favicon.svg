@@ -1,11 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="16" fill="#111815"/>
-  <rect x="2" y="2" width="60" height="60" rx="14" stroke="#25372f" stroke-width="2"/>
-  <!-- 4D Isometric Layer Planes -->
-  <polygon points="32,12 52,21 32,30 12,21" fill="#a7f3d0" fill-opacity="0.22" stroke="#a7f3d0" stroke-width="2" stroke-linejoin="round"/>
-  <polygon points="32,23 52,32 32,41 12,32" fill="#2dd4bf" fill-opacity="0.24" stroke="#2dd4bf" stroke-width="2" stroke-linejoin="round"/>
-  <polygon points="32,34 52,43 32,52 12,43" fill="#bef264" fill-opacity="0.28" stroke="#bef264" stroke-width="2" stroke-linejoin="round"/>
-  <!-- Central Pulse Node -->
-  <circle cx="32" cy="32" r="5" fill="#bef264"/>
-  <circle cx="32" cy="32" r="8" stroke="#a7f3d0" stroke-opacity="0.6" stroke-width="1.5"/>
+  <rect width="64" height="64" rx="16" fill="#242547"/>
+  <rect x="2" y="2" width="60" height="60" rx="14" stroke="#36136E" stroke-width="2"/>
+  <polygon points="32,12 52,21 32,30 12,21" fill="#882ECA" fill-opacity="0.34" stroke="#882ECA" stroke-width="2" stroke-linejoin="round"/>
+  <polygon points="32,23 52,32 32,41 12,32" fill="#B495A4" fill-opacity="0.28" stroke="#B495A4" stroke-width="2" stroke-linejoin="round"/>
+  <polygon points="32,34 52,43 32,52 12,43" fill="#61D29A" fill-opacity="0.32" stroke="#61D29A" stroke-width="2" stroke-linejoin="round"/>
+  <circle cx="32" cy="32" r="5" fill="#61D29A"/>
+  <circle cx="32" cy="32" r="8" stroke="#f3f4ff" stroke-opacity="0.55" stroke-width="1.5"/>
 </svg>
