@@ -20,19 +20,19 @@ type LayerDef = {
 
 const LAYERS: LayerDef[] = [
   {
-    key: "sessions",
-    label: "Sessions & Activity",
-    subtitle: "Coding & AgentPlay sessions",
+    key: "features",
+    label: "Features Layer",
+    subtitle: "Planned & active features",
     color: "#a78bfa",
-    types: ["coding_session", "agentplay_session", "agentplay_event"],
+    types: ["feature"],
     planeIndex: 0,
   },
   {
-    key: "repos",
-    label: "Repos & Commits",
-    subtitle: "Repositories, scans & commits",
+    key: "decisions",
+    label: "Decisions Layer",
+    subtitle: "Architecture decisions & sessions",
     color: "#60a5fa",
-    types: ["repository", "git_scan", "commit"],
+    types: ["decision", "coding_session", "agentplay_session", "agentplay_event"],
     planeIndex: 1,
   },
   {
@@ -46,9 +46,9 @@ const LAYERS: LayerDef[] = [
   {
     key: "files",
     label: "Files Layer",
-    subtitle: "Modified & touched files",
+    subtitle: "Files, repos & commits",
     color: "#fbbf24",
-    types: ["file_change", "agentplay_file"],
+    types: ["file_change", "agentplay_file", "repository", "git_scan", "commit"],
     planeIndex: 3,
   },
   {
@@ -63,10 +63,12 @@ const LAYERS: LayerDef[] = [
 
 const TYPE_COLORS: Record<string, string> = {
   project: "#facc15",
-  coding_session: "#a78bfa",
+  feature: "#a78bfa",
+  decision: "#60a5fa",
+  coding_session: "#818cf8",
   agentplay_session: "#c084fc",
   agentplay_event: "#e879f9",
-  repository: "#60a5fa",
+  repository: "#fbbf24",
   git_scan: "#38bdf8",
   commit: "#93c5fd",
   fix: "#34d399",

@@ -19,6 +19,8 @@ class Project(Base):
     fixes: Mapped[list["FixRecord"]] = relationship(cascade="all, delete-orphan")
     repositories: Mapped[list["Repository"]] = relationship(cascade="all, delete-orphan")
     agentplay_sessions: Mapped[list["AgentPlaySession"]] = relationship(cascade="all, delete-orphan")
+    features: Mapped[list["FeatureItem"]] = relationship(cascade="all, delete-orphan")
+    decisions: Mapped[list["DecisionRecord"]] = relationship(cascade="all, delete-orphan")
 
 class CodingSession(Base):
     __tablename__ = "coding_sessions"
@@ -106,3 +108,23 @@ class AgentPlaySession(Base):
     outcome: Mapped[str | None] = mapped_column(String(100), nullable=True)
     map_json: Mapped[str] = mapped_column(Text, nullable=False)
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+
+
+class FeatureItem(Base):
+    __tablename__ = "features"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(30), default="planned")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+
+
+class DecisionRecord(Base):
+    __tablename__ = "decisions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    rationale: Mapped[str | None] = mapped_column(Text, nullable=True)
+    alternatives: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)

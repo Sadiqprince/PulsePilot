@@ -112,3 +112,41 @@ class MonitorOut(BaseModel):
     git_changes: list[str]
     diagnosis_report_id: int | None
     message: str
+
+
+class FeatureCreate(BaseModel):
+    project_id: int
+    name: str = Field(min_length=1, max_length=200)
+    description: str | None = None
+    status: str = Field(default="planned", pattern="^(planned|in_progress|done)$")
+
+
+class FeatureUpdate(BaseModel):
+    status: str = Field(pattern="^(planned|in_progress|done)$")
+
+
+class FeatureOut(BaseModel):
+    id: int
+    project_id: int
+    name: str
+    description: str | None
+    status: str
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+class DecisionCreate(BaseModel):
+    project_id: int
+    title: str = Field(min_length=1, max_length=200)
+    rationale: str | None = None
+    alternatives: str | None = None
+
+
+class DecisionOut(BaseModel):
+    id: int
+    project_id: int
+    title: str
+    rationale: str | None
+    alternatives: str | None
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)

@@ -147,6 +147,45 @@ class PulsePilotAPITests(unittest.TestCase):
         self.assertEqual(timeline.status_code, 200)
         self.assertGreaterEqual(timeline.json()["count"], 1)
 
+    def test_features_decisions_and_handoff(self):
+        project_id = self.client.post(
+            "/api/projects",
+            json={"name": "VibeSpace Parity", "description": "Test 5-layer memory"},
+        ).json()["id"]
+
+        feat = self.client.post(
+            "/api/features",
+            json={"project_id": project_id, "name": "User Authentication", "description": "JWT + OAuth"},
+        )
+        self.assertEqual(feat.status_code, 201)
+        feat_id = feat.json()["id"]
+
+        feat_patch = self.client.patch(f"/api/features/{feat_id}", json={"status": "in_progress"})
+        self.assertEqual(feat_patch.status_code, 200)
+        self.assertEqual(feat_patch.json()["status"], "in_progress")
+
+        dec = self.client.post(
+            "/api/decisions",
+            json={
+                "project_id": project_id,
+                "title": "Use Supabase for auth",
+                "rationale": "Faster setup",
+                "alternatives": "Firebase",
+            },
+        )
+        self.assertEqual(dec.status_code, 201)
+
+        graph = self.client.get(f"/api/graph/{project_id}").json()
+        node_types = {n["type"] for n in graph["nodes"]}
+        self.assertIn("feature", node_types)
+        self.assertIn("decision", node_types)
+
+        handoff = self.client.get(f"/api/projects/{project_id}/handoff")
+        self.assertEqual(handoff.status_code, 200)
+        md = handoff.json()["markdown"]
+        self.assertIn("User Authentication", md)
+        self.assertIn("Use Supabase for auth", md)
+
 
 if __name__ == "__main__":
     unittest.main()

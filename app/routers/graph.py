@@ -12,8 +12,8 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import (
-    Project, CodingSession, DiagnosticReport, FileChange, FixRecord,
-    Repository, GitScan, AgentPlaySession,
+    Project, CodingSession, DecisionRecord, DiagnosticReport, FeatureItem,
+    FileChange, FixRecord, Repository, GitScan, AgentPlaySession,
 )
 
 router = APIRouter(prefix="/api/graph", tags=["knowledge graph"])
@@ -171,6 +171,22 @@ def get_knowledge_graph(
     repo_ids = [r.id for r in repositories]
     scans = db.query(GitScan).filter(GitScan.repository_id.in_(repo_ids)).all() if repo_ids else []
     agent_sessions = db.query(AgentPlaySession).filter_by(project_id=project_id).all()
+    features = db.query(FeatureItem).filter_by(project_id=project_id).all()
+    decisions = db.query(DecisionRecord).filter_by(project_id=project_id).all()
+
+    for item in features:
+        if in_range(item.created_at):
+            feat_id = f"feature:{item.id}"
+            add_node(_node(feat_id, "feature", item.name, item.created_at,
+                           description=item.description, status=item.status))
+            add_edge(project_node, feat_id, "has_feature")
+
+    for item in decisions:
+        if in_range(item.created_at):
+            dec_id = f"decision:{item.id}"
+            add_node(_node(dec_id, "decision", item.title, item.created_at,
+                           rationale=item.rationale, alternatives=item.alternatives))
+            add_edge(project_node, dec_id, "has_decision")
 
     # Project activity nodes
     for item in sessions:

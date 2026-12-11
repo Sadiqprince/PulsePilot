@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models import Project, CodingSession, DiagnosticReport, FileChange, FixRecord, Repository, GitScan, AgentPlaySession
+from app.models import Project, CodingSession, DecisionRecord, DiagnosticReport, FeatureItem, FileChange, FixRecord, Repository, GitScan, AgentPlaySession
 
 router = APIRouter(prefix="/api/history", tags=["history"])
 
@@ -35,6 +35,12 @@ def get_history(project_id: int, db: Session = Depends(get_db)):
                        "title": "Git scan: " + repo_names.get(scan.repository_id, "repository"),
                        "summary": f"Branch {scan.branch}; {scan.changed_count} changed files; HEAD {scan.head_commit}",
                        "timestamp": scan.scanned_at})
+    for item in db.query(FeatureItem).filter_by(project_id=project_id).all():
+        events.append({"type": "feature", "id": item.id, "title": f"Feature: {item.name}",
+                       "summary": item.description or item.status, "timestamp": item.created_at})
+    for item in db.query(DecisionRecord).filter_by(project_id=project_id).all():
+        events.append({"type": "decision", "id": item.id, "title": f"Decision: {item.title}",
+                       "summary": item.rationale or item.alternatives, "timestamp": item.created_at})
     for session in db.query(AgentPlaySession).filter_by(project_id=project_id).all():
         events.append({"type": "agentplay_session", "id": session.id,
                        "title": "AgentPlay session: " + (session.agent_tool or "unknown agent"),

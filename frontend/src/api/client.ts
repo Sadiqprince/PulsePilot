@@ -1,13 +1,16 @@
 import type {
   CodingSession,
-  DiagnosisReport,
+  DecisionRecord,
   DiagnoseRequest,
+  DiagnosisReport,
   ErrorSummary,
+  FeatureItem,
   FixRecord,
   GraphNodeDetail,
   GraphResponse,
   GraphSearchResponse,
   GraphTimelineResponse,
+  HandoffSummary,
   HistoryResponse,
   MonitorResult,
   Project,
@@ -100,6 +103,15 @@ export const api = {
     request<FixRecord>("/api/fixes", { method: "POST", body: JSON.stringify(payload) }),
   updateFix: (fixId: number, status: "suggested" | "applied" | "rejected") =>
     request<FixRecord>(`/api/fixes/${fixId}`, { method: "PATCH", body: JSON.stringify({ status }) }),
+  getFeatures: (projectId: number) => request<FeatureItem[]>(`/api/features?project_id=${projectId}`),
+  createFeature: (payload: { project_id: number; name: string; description?: string | null; status?: "planned" | "in_progress" | "done" }) =>
+    request<FeatureItem>("/api/features", { method: "POST", body: JSON.stringify(payload) }),
+  updateFeature: (featureId: number, status: "planned" | "in_progress" | "done") =>
+    request<FeatureItem>(`/api/features/${featureId}`, { method: "PATCH", body: JSON.stringify({ status }) }),
+  getDecisions: (projectId: number) => request<DecisionRecord[]>(`/api/decisions?project_id=${projectId}`),
+  createDecision: (payload: { project_id: number; title: string; rationale?: string | null; alternatives?: string | null }) =>
+    request<DecisionRecord>("/api/decisions", { method: "POST", body: JSON.stringify(payload) }),
+  getHandoff: (projectId: number) => request<HandoffSummary>(`/api/projects/${projectId}/handoff`),
   getGraph: (projectId: number) => request<GraphResponse>(`/api/graph/${projectId}`),
   getGraphTimeline: (projectId: number) => request<GraphTimelineResponse>(`/api/graph/${projectId}/timeline`),
   searchGraph: (projectId: number, q: string, nodeType?: string) => {

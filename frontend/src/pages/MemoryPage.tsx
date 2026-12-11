@@ -5,7 +5,7 @@ import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
-import type { CodingSession, ErrorSummary, FixRecord, Project } from "../types/api";
+import type { CodingSession, DecisionRecord, ErrorSummary, FeatureItem, FixRecord, HandoffSummary, Project } from "../types/api";
 
 type Props = { project: Project | null };
 
@@ -19,6 +19,8 @@ export function MemoryPage({ project }: Props) {
   const navigate = useNavigate();
   const [fixes, setFixes] = useState<FixRecord[]>([]);
   const [sessions, setSessions] = useState<CodingSession[]>([]);
+  const [features, setFeatures] = useState<FeatureItem[]>([]);
+  const [decisions, setDecisions] = useState<DecisionRecord[]>([]);
   const [reports, setReports] = useState<ErrorSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -29,10 +31,24 @@ export function MemoryPage({ project }: Props) {
   const [savingFix, setSavingFix] = useState(false);
   const [busyFixId, setBusyFixId] = useState<number | null>(null);
 
+  const [featName, setFeatName] = useState("");
+  const [featDesc, setFeatDesc] = useState("");
+  const [savingFeat, setSavingFeat] = useState(false);
+  const [busyFeatId, setBusyFeatId] = useState<number | null>(null);
+
+  const [decTitle, setDecTitle] = useState("");
+  const [decRationale, setDecRationale] = useState("");
+  const [decAlts, setDecAlts] = useState("");
+  const [savingDec, setSavingDec] = useState(false);
+
   const [sessionTitle, setSessionTitle] = useState("");
   const [sessionSummary, setSessionSummary] = useState("");
   const [sessionTranscript, setSessionTranscript] = useState("");
   const [savingSession, setSavingSession] = useState(false);
+
+  const [handoff, setHandoff] = useState<HandoffSummary | null>(null);
+  const [loadingHandoff, setLoadingHandoff] = useState(false);
+  const [copiedHandoff, setCopiedHandoff] = useState(false);
 
   const [actionError, setActionError] = useState<string | null>(null);
   const loadedProjectRef = useRef<number | null>(null);
@@ -47,18 +63,22 @@ export function MemoryPage({ project }: Props) {
       if (isInitial) setLoading(true);
       setError(null);
       try {
-        const [f, s, r] = await Promise.all([
+        const [f, s, r, feat, dec] = await Promise.all([
           api.getFixes(projectId),
           api.getSessions(projectId),
           api.getErrors(projectId),
+          api.getFeatures(projectId),
+          api.getDecisions(projectId),
         ]);
         if (cancelled) return;
         setFixes(f);
         setSessions(s);
         setReports(r);
+        setFeatures(feat);
+        setDecisions(dec);
         loadedProjectRef.current = projectId;
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load fixes and sessions.");
+        if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load project memory.");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -101,6 +121,64 @@ export function MemoryPage({ project }: Props) {
     }
   };
 
+  const handleAddFeature = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!projectId || !featName.trim()) return;
+    setSavingFeat(true);
+    setActionError(null);
+    try {
+      await api.createFeature({
+        project_id: projectId,
+        name: featName.trim(),
+        description: featDesc.trim() || null,
+        status: "planned",
+      });
+      setFeatName("");
+      setFeatDesc("");
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to add feature.");
+    } finally {
+      setSavingFeat(false);
+    }
+  };
+
+  const handleFeatureStatus = async (featureId: number, status: "planned" | "in_progress" | "done") => {
+    setBusyFeatId(featureId);
+    setActionError(null);
+    try {
+      const updated = await api.updateFeature(featureId, status);
+      setFeatures((prev) => prev.map((f) => (f.id === featureId ? updated : f)));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to update feature.");
+    } finally {
+      setBusyFeatId(null);
+    }
+  };
+
+  const handleAddDecision = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!projectId || !decTitle.trim()) return;
+    setSavingDec(true);
+    setActionError(null);
+    try {
+      await api.createDecision({
+        project_id: projectId,
+        title: decTitle.trim(),
+        rationale: decRationale.trim() || null,
+        alternatives: decAlts.trim() || null,
+      });
+      setDecTitle("");
+      setDecRationale("");
+      setDecAlts("");
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to record decision.");
+    } finally {
+      setSavingDec(false);
+    }
+  };
+
   const handleAddSession = async (e: FormEvent) => {
     e.preventDefault();
     if (!projectId || !sessionTitle.trim()) return;
@@ -125,8 +203,29 @@ export function MemoryPage({ project }: Props) {
     }
   };
 
+  const generateHandoff = async () => {
+    if (!projectId) return;
+    setLoadingHandoff(true);
+    setCopiedHandoff(false);
+    setActionError(null);
+    try {
+      const res = await api.getHandoff(projectId);
+      setHandoff(res);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to generate handoff.");
+    } finally {
+      setLoadingHandoff(false);
+    }
+  };
+
+  const copyHandoff = async () => {
+    if (!handoff) return;
+    await navigator.clipboard.writeText(handoff.markdown);
+    setCopiedHandoff(true);
+  };
+
   if (!project) {
-    return <EmptyState title="No project selected" detail="Select or create a project to manage fixes and coding sessions." />;
+    return <EmptyState title="No project selected" detail="Select or create a project to manage features, decisions, fixes, and handoff." />;
   }
 
   return (
@@ -134,8 +233,141 @@ export function MemoryPage({ project }: Props) {
       {error ? <ErrorState message={error} onRetry={() => setRefreshKey((k) => k + 1)} /> : null}
       {actionError ? <ErrorState message={actionError} /> : null}
 
+      {/* Handoff Export Panel */}
+      <div className="panel" style={{ marginBottom: 16 }}>
+        <div className="panel-header">
+          <div>
+            <h2 className="panel-title">Project Handoff & Export</h2>
+            <p className="card-sub">Generate a Markdown summary of features, decisions, fixes, and open errors for teammates or AI agents.</p>
+          </div>
+          <div className="btn-row">
+            <button type="button" className="btn primary" onClick={() => void generateHandoff()} disabled={loadingHandoff}>
+              {loadingHandoff ? "Generating..." : "Generate Handoff (.md)"}
+            </button>
+            {handoff ? (
+              <button type="button" className="btn" onClick={() => void copyHandoff()}>
+                {copiedHandoff ? "Copied!" : "Copy Markdown"}
+              </button>
+            ) : null}
+          </div>
+        </div>
+        {handoff ? (
+          <div className="panel-body">
+            <pre className="json-pre" style={{ maxHeight: 260, overflowY: "auto" }}>{handoff.markdown}</pre>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Features & Decisions Row */}
+      <div className="split" style={{ marginBottom: 16 }}>
+        <div className="panel">
+          <div className="panel-header">
+            <div>
+              <h2 className="panel-title">Features Layer</h2>
+              <p className="card-sub">Track planned, in-progress, and completed product features.</p>
+            </div>
+            <span className="badge info">{features.length} features</span>
+          </div>
+          <div className="panel-body">
+            <form className="form" onSubmit={handleAddFeature} style={{ marginBottom: 16 }}>
+              <div className="form-row">
+                <div className="form-field">
+                  <label htmlFor="feat-name">Feature Name *</label>
+                  <input id="feat-name" className="input" value={featName} onChange={(e) => setFeatName(e.target.value)} placeholder="e.g., User Authentication" required />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="feat-desc">Description</label>
+                  <input id="feat-desc" className="input" value={featDesc} onChange={(e) => setFeatDesc(e.target.value)} placeholder="Scope or goal" />
+                </div>
+              </div>
+              <div className="btn-row">
+                <button type="submit" className="btn primary" disabled={savingFeat || !featName.trim()}>
+                  {savingFeat ? "Saving..." : "+ Add Feature"}
+                </button>
+              </div>
+            </form>
+
+            {loading ? <LoadingState label="Loading features..." /> : features.length === 0 ? (
+              <EmptyState title="No features yet" detail="Add a feature above to populate the Features Layer in 4D Knowledge Space." />
+            ) : (
+              <ul className="list" style={{ border: "1px solid var(--border)", borderRadius: 10, overflow: "hidden" }}>
+                {features.map((feat) => (
+                  <li key={feat.id} className="list-item" style={{ display: "block" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "flex-start" }}>
+                      <div>
+                        <p className="list-title">{feat.name}</p>
+                        {feat.description ? <p className="list-meta">{feat.description}</p> : null}
+                      </div>
+                      <span className={`badge ${feat.status === "done" ? "ok" : feat.status === "in_progress" ? "info" : ""}`}>{feat.status.replace("_", " ")}</span>
+                    </div>
+                    <div className="btn-row" style={{ marginTop: 8 }}>
+                      {(["planned", "in_progress", "done"] as const).map((st) => (
+                        feat.status !== st ? (
+                          <button key={st} type="button" className="btn" disabled={busyFeatId === feat.id} onClick={() => void handleFeatureStatus(feat.id, st)}>
+                            Mark {st.replace("_", " ")}
+                          </button>
+                        ) : null
+                      ))}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+
+        <div className="panel">
+          <div className="panel-header">
+            <div>
+              <h2 className="panel-title">Decisions Layer</h2>
+              <p className="card-sub">Record architectural choices, rationale, and rejected alternatives.</p>
+            </div>
+            <span className="badge info">{decisions.length} decisions</span>
+          </div>
+          <div className="panel-body">
+            <form className="form" onSubmit={handleAddDecision} style={{ marginBottom: 16 }}>
+              <div className="form-field">
+                <label htmlFor="dec-title">Decision Title *</label>
+                <input id="dec-title" className="input" value={decTitle} onChange={(e) => setDecTitle(e.target.value)} placeholder="e.g., Use Supabase for auth" required />
+              </div>
+              <div className="form-row">
+                <div className="form-field">
+                  <label htmlFor="dec-rat">Rationale</label>
+                  <input id="dec-rat" className="input" value={decRationale} onChange={(e) => setDecRationale(e.target.value)} placeholder="Why this option?" />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="dec-alt">Alternatives Considered</label>
+                  <input id="dec-alt" className="input" value={decAlts} onChange={(e) => setDecAlts(e.target.value)} placeholder="e.g., Instead of Firebase" />
+                </div>
+              </div>
+              <div className="btn-row">
+                <button type="submit" className="btn primary" disabled={savingDec || !decTitle.trim()}>
+                  {savingDec ? "Saving..." : "+ Record Decision"}
+                </button>
+              </div>
+            </form>
+
+            {loading ? <LoadingState label="Loading decisions..." /> : decisions.length === 0 ? (
+              <EmptyState title="No decisions recorded" detail="Record key technical decisions above to see them in the Decisions Layer." />
+            ) : (
+              <ul className="list" style={{ border: "1px solid var(--border)", borderRadius: 10, overflow: "hidden" }}>
+                {decisions.map((dec) => (
+                  <li key={dec.id} className="list-item" style={{ display: "block" }}>
+                    <p className="list-title">{dec.title}</p>
+                    {dec.rationale ? <p className="list-meta">{dec.rationale}</p> : null}
+                    <div style={{ fontSize: 11, color: "var(--text-soft)", marginTop: 4 }}>
+                      {dec.alternatives ? `Alternatives: ${dec.alternatives} · ` : ""}{fmt(dec.created_at)}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Fixes & Sessions Row */}
       <div className="split">
-        {/* Fixes Panel */}
         <div className="panel">
           <div className="panel-header">
             <div>
@@ -223,25 +455,24 @@ export function MemoryPage({ project }: Props) {
           </div>
         </div>
 
-        {/* Coding Sessions & Decisions Panel */}
         <div className="panel">
           <div className="panel-header">
             <div>
-              <h2 className="panel-title">Sessions & Decisions</h2>
-              <p className="card-sub">Log coding sessions, architectural decisions, or feature milestones into project memory.</p>
+              <h2 className="panel-title">Coding Sessions</h2>
+              <p className="card-sub">Log development sessions or work notes into project memory.</p>
             </div>
             <span className="badge info">{sessions.length} sessions</span>
           </div>
           <div className="panel-body">
             <form className="form" onSubmit={handleAddSession} style={{ marginBottom: 16 }}>
               <div className="form-field">
-                <label htmlFor="session-title">Session / Decision Title *</label>
+                <label htmlFor="session-title">Session Title *</label>
                 <input
                   id="session-title"
                   className="input"
                   value={sessionTitle}
                   onChange={(e) => setSessionTitle(e.target.value)}
-                  placeholder="e.g., Switched auth to Supabase"
+                  placeholder="e.g., Built 4D Knowledge Space"
                   required
                 />
               </div>
@@ -252,7 +483,7 @@ export function MemoryPage({ project }: Props) {
                   className="input"
                   value={sessionSummary}
                   onChange={(e) => setSessionSummary(e.target.value)}
-                  placeholder="Why this decision was made or what changed"
+                  placeholder="What changed in this session?"
                 />
               </div>
               <div className="form-field">
@@ -273,7 +504,7 @@ export function MemoryPage({ project }: Props) {
             </form>
 
             {loading ? <LoadingState label="Loading sessions..." /> : sessions.length === 0 ? (
-              <EmptyState title="No sessions logged" detail="Log a coding session or key decision above to see it in your 4D Knowledge Space." />
+              <EmptyState title="No sessions logged" detail="Log a coding session above to see it in your 4D Knowledge Space." />
             ) : (
               <ul className="list" style={{ border: "1px solid var(--border)", borderRadius: 10, overflow: "hidden" }}>
                 {sessions.map((s) => (

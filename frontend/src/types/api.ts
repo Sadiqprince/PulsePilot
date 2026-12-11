@@ -176,3 +176,35 @@ export type MonitorResult = {
   diagnosis_report_id: number | null;
   message: string;
 };
+
+export type FeatureItem = {
+  id: number;
+  project_id: number;
+  name: string;
+  description: string | null;
+  status: "planned" | "in_progress" | "done";
+  created_at: string;
+};
+
+export type DecisionRecord = {
+  id: number;
+  project_id: number;
+  title: string;
+  rationale: string | null;
+  alternatives: string | null;
+  created_at: string;
+};
+
+export type HandoffSummary = {
+  project_id: number;
+  project_name: string;
+  counts: {
+    features: number;
+    decisions: number;
+    fixes: number;
+    diagnoses: number;
+    files: number;
+    sessions: number;
+  };
+  markdown: string;
+};
