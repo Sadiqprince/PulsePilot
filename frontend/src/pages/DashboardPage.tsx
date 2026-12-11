@@ -131,6 +131,7 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
               <h2 className="panel-title">Recent diagnoses</h2>
               <p className="card-sub">Latest saved reports</p>
             </div>
+            <span className="badge">{errors.length} total</span>
           </div>
           {loading ? <div className="panel-body"><LoadingState label="Loading diagnoses..." /></div> : errors.length === 0 ? (
             <div className="panel-body"><EmptyState title="No diagnoses yet" detail="Run a diagnosis from the Diagnosis page to see results here." /></div>

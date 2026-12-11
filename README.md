@@ -201,3 +201,37 @@ The graph is a read-only projection over Project Memory and repository records. 
 - `GET /api/graph/{project_id}/nodes/{node_id}` â€” one node, its relationships and neighbors.
 
 AgentPlay event/file IDs are scoped to their imported session record. Event `t` values in AgentPlay v1 exports are treated as elapsed milliseconds from `session.startedAt`; explicit event timestamps take precedence. File nodes use the timestamp of their first recorded event when available. Git commit nodes are scoped to repository and commit hash.
+## Frontend (Person 3 — Chinmay)
+
+A React + TypeScript dashboard lives in `frontend/` and connects to the real backend APIs (no hardcoded demo payloads).
+
+### Pages
+- **Dashboard** — project details, repo/session/diagnosis counts, recent diagnoses, recent activity.
+- **Knowledge Graph** — graph nodes/edges from `/api/graph/{project_id}` with node detail lookup.
+- **Timeline + Search** — `/api/graph/{project_id}/timeline` and `/api/graph/{project_id}/search?q=...`.
+- **Diagnosis** — submits to `POST /api/diagnose` and renders root cause/evidence/confidence/action.
+- **Repositories** — repository list + latest scan status/history, with scan/scan-all actions.
+
+### Run frontend locally
+1. Start backend (repo root):
+   ```powershell
+   py -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   pip install -r requirements.txt
+   Copy-Item .env.example .env
+   uvicorn app.main:app --reload
+   ```
+2. Start frontend:
+   ```powershell
+   cd frontend
+   npm install
+   Copy-Item .env.example .env
+   npm run dev
+   ```
+
+Open `http://localhost:5173`. Backend default: `http://127.0.0.1:8000` (`frontend/.env` / `VITE_API_BASE_URL`).
+
+### Frontend notes
+- Uses only fields returned by current backend endpoints (no invented API fields).
+- Graph/timeline/search are based on the backend's derived graph projection.
+- Monitoring/scans remain on-demand (backend limitation), so "scan status" is derived from latest scan records.

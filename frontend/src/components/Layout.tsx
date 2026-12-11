@@ -7,6 +7,7 @@ type Props = {
   onSelectProject: (id: number) => void;
   loadingProjects: boolean;
   apiBase: string;
+  backendStatus: "unknown" | "ok" | "down";
 };
 
 const navItems = [
@@ -25,10 +26,11 @@ function titleForPath(pathname: string): { title: string; sub: string } {
   return { title: "Dashboard", sub: "Project overview, recent diagnoses, and activity." };
 }
 
-export function Layout({ projects, selectedProjectId, onSelectProject, loadingProjects, apiBase }: Props) {
+export function Layout({ projects, selectedProjectId, onSelectProject, loadingProjects, apiBase, backendStatus }: Props) {
   const location = useLocation();
   const { title, sub } = titleForPath(location.pathname);
   const selected = projects.find((p) => p.id === selectedProjectId) || null;
+  const apiBadge = backendStatus === "ok" ? { cls: "badge ok", text: "API connected" } : backendStatus === "down" ? { cls: "badge err", text: "API unreachable" } : { cls: "badge", text: "API status unknown" };
 
   return (
     <div className="app-shell">
@@ -71,6 +73,7 @@ export function Layout({ projects, selectedProjectId, onSelectProject, loadingPr
             </div>
           </div>
           <div className="topbar-right">
+            <span className={apiBadge.cls}>{apiBadge.text}</span>
             <div className="project-select-wrap">
               <label htmlFor="project-select">Project</label>
               <select
