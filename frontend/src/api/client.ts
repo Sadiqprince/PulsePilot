@@ -53,6 +53,30 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+export type ScanRepositoryResult = {
+  repository_id: number;
+  repository: string;
+  local_path: string;
+  remote_url: string | null;
+  branch: string | null;
+  head_commit: string | null;
+  commit_subject: string | null;
+  changed_count: number;
+  staged_count: number;
+  untracked_count: number;
+  working_tree: Array<{ status: string; file: string }>;
+  recent_commits: Array<{ hash: string; short_hash: string; author: string; timestamp: string; subject: string }>;
+  scan_id: number;
+};
+
+export type ScanAllResult = {
+  project_id: number;
+  scanned: number;
+  failed: number;
+  results: ScanRepositoryResult[];
+  failures: Array<{ repository_id: number; repository: string; status_code: number; error: string }>;
+};
+
 export const api = {
   baseUrl: BASE_URL,
   health: () => request<{ status: string }>("/health"),
@@ -63,6 +87,8 @@ export const api = {
   getHistory: (projectId: number) => request<HistoryResponse>(`/api/history/${projectId}`),
   getRepositories: (projectId: number) => request<Repository[]>(`/api/repositories?project_id=${projectId}`),
   getGitScans: (projectId: number) => request<GitScan[]>(`/api/git-scans?project_id=${projectId}`),
+  scanRepository: (repoId: number) => request<ScanRepositoryResult>(`/api/repositories/${repoId}/scan`, { method: "POST" }),
+  scanAll: (projectId: number) => request<ScanAllResult>(`/api/projects/${projectId}/scan-all`, { method: "POST" }),
   getFixes: (projectId: number) => request<FixRecord[]>(`/api/fixes?project_id=${projectId}`),
   getGraph: (projectId: number) => request<GraphResponse>(`/api/graph/${projectId}`),
   getGraphTimeline: (projectId: number) => request<GraphTimelineResponse>(`/api/graph/${projectId}/timeline`),
