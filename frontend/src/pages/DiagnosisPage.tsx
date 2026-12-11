@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { EmptyState } from "../components/EmptyState";
@@ -53,6 +54,8 @@ export function DiagnosisPage({ project }: Props) {
   const [reportLoading, setReportLoading] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const { enabled: autoRefresh, setEnabled: setAutoRefresh, tick, refreshNow } = useAutoRefresh(15000, true);
 
   const canSubmit = useMemo(
     () => !!project && errorMessage.trim().length > 0 && !submitting,
@@ -69,6 +72,7 @@ export function DiagnosisPage({ project }: Props) {
         const rows = await api.getErrors(project.id);
         if (cancelled) return;
         setHistory(rows);
+        setLastUpdated(new Date().toISOString());
         const urlReport = Number(searchParams.get("report"));
         setSelectedReportId((prev) => {
           if (Number.isFinite(urlReport) && urlReport > 0 && rows.some((r) => r.id === urlReport)) return urlReport;
@@ -85,7 +89,7 @@ export function DiagnosisPage({ project }: Props) {
       }
     })();
     return () => { cancelled = true; };
-  }, [project?.id, historyRefreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [project?.id, historyRefreshKey, tick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!project?.id || !selectedReportId) return;
@@ -104,7 +108,7 @@ export function DiagnosisPage({ project }: Props) {
       }
     })();
     return () => { cancelled = true; };
-  }, [project?.id, selectedReportId]);
+  }, [project?.id, selectedReportId, tick]);
 
   useEffect(() => {
     if (!selectedReportId) return;
@@ -219,7 +223,9 @@ export function DiagnosisPage({ project }: Props) {
             </div>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
               <span className="badge">{history.length} reports</span>
-              <button className="btn" onClick={() => setHistoryRefreshKey((k) => k + 1)} disabled={historyLoading}>{historyLoading ? "Loading..." : "Refresh"}</button>
+              <label className="badge" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}><input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} /> auto-refresh</label>
+              <span className="badge mono">{lastUpdated ? `updated ${new Date(lastUpdated).toLocaleTimeString()}` : "not loaded"}</span>
+              <button className="btn" onClick={() => { refreshNow(); setHistoryRefreshKey((k) => k + 1); }} disabled={historyLoading}>{historyLoading ? "Refreshing..." : "Refresh"}</button>
             </div>
           </div>
           <div className="panel-body">
