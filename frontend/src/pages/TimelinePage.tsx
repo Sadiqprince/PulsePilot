@@ -262,7 +262,7 @@ export function TimelinePage({ project }: Props) {
             <span className="badge">{filtered.length} shown</span>
             <label className="badge" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}><input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} /> auto</label>
             <span className="badge mono">{lastUpdated ? `updated ${new Date(lastUpdated).toLocaleTimeString()}` : "not loaded"}</span>
-            <button className="btn" onClick={() => { refreshNow(); setReloadKey((k) => k + 1); }} disabled={loading}>{loading ? "Refreshing..." : "Refresh"}</button>
+            <button className="btn" onClick={refreshNow} disabled={loading}>{loading ? "Refreshing..." : "Refresh"}</button>
           </div>
         </div>
         <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
