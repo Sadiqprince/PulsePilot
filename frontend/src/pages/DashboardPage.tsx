@@ -305,7 +305,7 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
               <span className="badge info">{filteredGraph ? `${filteredGraph.nodes.length} nodes / ${filteredGraph.edges.length} edges` : "no graph"}</span>
               <label className="badge" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}><input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} /> auto</label>
-              <button className="btn" onClick={() => { refreshNow(); setRefreshKey((k) => k + 1); }} disabled={loading}>{loading ? "Refreshing..." : "Refresh"}</button>
+              <button className="btn" onClick={refreshNow} disabled={loading}>{loading ? "Refreshing..." : "Refresh"}</button>
             </div>
           </div>
           <div className="panel-body">
