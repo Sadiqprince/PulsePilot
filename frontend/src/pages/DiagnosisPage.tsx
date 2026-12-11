@@ -63,17 +63,12 @@ export function DiagnosisPage({ project }: Props) {
   );
 
   useEffect(() => {
-    setSelectedReportId(null);
-    setReport(null);
-    setReportError(null);
-  }, [project?.id]);
-
-  useEffect(() => {
     if (!project?.id) return;
     let cancelled = false;
     (async () => {
       setHistoryLoading(true);
       setHistoryError(null);
+      setReportError(null);
       try {
         const rows = await api.getErrors(project.id);
         if (cancelled) return;

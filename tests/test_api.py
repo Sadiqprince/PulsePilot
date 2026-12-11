@@ -1,0 +1,152 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import sessionmaker
+
+from app.database import Base, get_db
+from app.main import app
+
+
+class PulsePilotAPITests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp_dir = tempfile.TemporaryDirectory()
+        db_path = Path(cls._tmp_dir.name) / "test_pulsepilot.db"
+        cls.engine = create_engine(
+            f"sqlite:///{db_path.as_posix()}",
+            connect_args={"check_same_thread": False},
+        )
+
+        @event.listens_for(cls.engine, "connect")
+        def _set_sqlite_pragmas(dbapi_connection, _connection_record):
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+
+        Base.metadata.create_all(bind=cls.engine)
+        cls.TestingSessionLocal = sessionmaker(bind=cls.engine, autoflush=False, autocommit=False)
+
+        def override_get_db():
+            db = cls.TestingSessionLocal()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        app.dependency_overrides[get_db] = override_get_db
+        cls.client = TestClient(app)
+
+    @classmethod
+    def tearDownClass(cls):
+        app.dependency_overrides.clear()
+        cls.engine.dispose()
+        cls._tmp_dir.cleanup()
+
+    def test_health_and_project_lifecycle(self):
+        health = self.client.get("/health")
+        self.assertEqual(health.status_code, 200)
+        self.assertEqual(health.json(), {"status": "ok"})
+
+        created = self.client.post(
+            "/api/projects",
+            json={"name": "Test App", "description": "Unit test project"},
+        )
+        self.assertEqual(created.status_code, 201)
+        project_id = created.json()["id"]
+
+        listed = self.client.get("/api/projects")
+        self.assertEqual(listed.status_code, 200)
+        self.assertTrue(any(p["id"] == project_id for p in listed.json()))
+
+    def test_sessions_fixes_and_diagnosis_isolation(self):
+        project_id = self.client.post(
+            "/api/projects",
+            json={"name": "Diag Test"},
+        ).json()["id"]
+
+        # Log a coding session
+        sess = self.client.post(
+            "/api/sessions",
+            json={
+                "project_id": project_id,
+                "title": "Auth refactor",
+                "summary": "Updated CORS and auth middleware",
+            },
+        )
+        self.assertEqual(sess.status_code, 201)
+
+        # Record a prior "no such table" diagnosis
+        d1 = self.client.post(
+            "/api/diagnose",
+            json={
+                "project_id": project_id,
+                "error_message": "sqlite3.OperationalError: no such table: users",
+            },
+        )
+        self.assertEqual(d1.status_code, 201)
+        self.assertIn("users", d1.json()["likely_cause"])
+
+        # Subsequent CORS diagnosis must NOT be contaminated by prior "no such table" diagnosis
+        d2 = self.client.post(
+            "/api/diagnose",
+            json={
+                "project_id": project_id,
+                "error_message": "Access to fetch blocked by CORS policy",
+                "stack_trace": 'File "app/main.py", line 14, in setup_cors',
+            },
+        )
+        self.assertEqual(d2.status_code, 201)
+        body2 = d2.json()
+        self.assertIn("CORS", body2["likely_cause"])
+        self.assertGreaterEqual(body2["confidence"], 0.8)
+        self.assertIn("app/main.py", body2["affected_files"])
+
+        # Verify suggested fixes were auto-created and can be marked applied
+        fixes = self.client.get(f"/api/fixes?project_id={project_id}")
+        self.assertEqual(fixes.status_code, 200)
+        fix_list = fixes.json()
+        self.assertGreaterEqual(len(fix_list), 2)
+
+        fix_id = fix_list[0]["id"]
+        patched = self.client.patch(f"/api/fixes/{fix_id}", json={"status": "applied"})
+        self.assertEqual(patched.status_code, 200)
+        self.assertEqual(patched.json()["status"], "applied")
+        self.assertIsNotNone(patched.json()["applied_at"])
+
+    def test_graph_endpoints_and_iso_time_filters(self):
+        project_id = self.client.post(
+            "/api/projects",
+            json={"name": "Graph Test"},
+        ).json()["id"]
+
+        self.client.post(
+            "/api/files",
+            json={"project_id": project_id, "file_path": "src/App.tsx", "change_type": "modified"},
+        )
+
+        graph = self.client.get(f"/api/graph/{project_id}")
+        self.assertEqual(graph.status_code, 200)
+        data = graph.json()
+        self.assertGreaterEqual(data["counts"]["nodes"], 2)
+
+        # Future since filter should exclude activity nodes while keeping project context
+        filtered = self.client.get(f"/api/graph/{project_id}?since=2099-01-01T00:00:00Z")
+        self.assertEqual(filtered.status_code, 200)
+        self.assertEqual(filtered.json()["counts"]["nodes"], 1)
+
+        # Search and timeline endpoints
+        search = self.client.get(f"/api/graph/{project_id}/search?q=App.tsx")
+        self.assertEqual(search.status_code, 200)
+        self.assertEqual(search.json()["count"], 1)
+
+        timeline = self.client.get(f"/api/graph/{project_id}/timeline")
+        self.assertEqual(timeline.status_code, 200)
+        self.assertGreaterEqual(timeline.json()["count"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

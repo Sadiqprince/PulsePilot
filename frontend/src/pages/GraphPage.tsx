@@ -179,7 +179,7 @@ export function GraphPage({ project }: Props) {
   const [zoom, setZoom] = useState(1);
   const [inspectorTab, setInspectorTab] = useState<"overview" | "connections" | "timeline">("overview");
 
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(() => searchParams.get("node"));
+  const [fallbackNodeId, setFallbackNodeId] = useState<string | null>(null);
   const [nodeDetail, setNodeDetail] = useState<GraphNodeDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -188,28 +188,18 @@ export function GraphPage({ project }: Props) {
   const loadedProjectRef = useRef<number | null>(null);
   const { enabled: autoRefresh, setEnabled: setAutoRefresh, tick, refreshNow } = useAutoRefresh(15000, true);
   const projectId = project?.id ?? null;
-
-  // Keep selectedNodeId synced with URL ?node=
-  useEffect(() => {
-    const fromUrl = searchParams.get("node");
-    setSelectedNodeId(fromUrl);
-  }, [searchParams]);
-
-  // Reset local selection only when switching projects (without wiping initial deep-link)
-  useEffect(() => {
-    if (loadedProjectRef.current !== null && loadedProjectRef.current !== projectId) {
-      setNodeDetail(null);
-      setTimeIndex(100);
-      setPlaying(false);
-    }
-  }, [projectId]);
+  const selectedNodeId = searchParams.get("node") ?? fallbackNodeId;
 
   useEffect(() => {
     if (!projectId) return;
     let cancelled = false;
     const isInitial = loadedProjectRef.current !== projectId;
     (async () => {
-      if (isInitial) setLoading(true);
+      if (isInitial) {
+        setLoading(true);
+        setTimeIndex(100);
+        setPlaying(false);
+      }
       setError(null);
       try {
         const data = await api.getGraph(projectId);
@@ -217,9 +207,7 @@ export function GraphPage({ project }: Props) {
         setGraph(data);
         loadedProjectRef.current = projectId;
         setLastUpdated(new Date().toISOString());
-        setSelectedNodeId((prev) => {
-          const urlNode = searchParams.get("node");
-          if (urlNode && data.nodes.some((n) => n.id === urlNode)) return urlNode;
+        setFallbackNodeId((prev) => {
           if (prev && data.nodes.some((n) => n.id === prev)) return prev;
           return data.nodes.find((n) => n.type === "project")?.id ?? data.nodes[0]?.id ?? null;
         });
@@ -230,14 +218,10 @@ export function GraphPage({ project }: Props) {
       }
     })();
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, refreshKey, tick]);
 
   useEffect(() => {
-    if (!projectId || !selectedNodeId) {
-      setNodeDetail(null);
-      return;
-    }
+    if (!projectId || !selectedNodeId) return;
     let cancelled = false;
     (async () => {
       setDetailLoading(true);
@@ -256,6 +240,8 @@ export function GraphPage({ project }: Props) {
     })();
     return () => { cancelled = true; };
   }, [projectId, selectedNodeId]);
+
+  const activeNodeDetail = selectedNodeId && nodeDetail?.node.id === selectedNodeId ? nodeDetail : null;
 
   const timePoints = useMemo(() => {
     const times = (graph?.nodes || [])
@@ -342,7 +328,7 @@ export function GraphPage({ project }: Props) {
   }, [visibleGraph.nodes]);
 
   const selectNode = useCallback((nodeId: string | null) => {
-    setSelectedNodeId(nodeId);
+    setFallbackNodeId(nodeId);
     const next = new URLSearchParams(searchParams);
     if (nodeId) next.set("node", nodeId);
     else next.delete("node");
@@ -653,7 +639,7 @@ export function GraphPage({ project }: Props) {
                     Overview
                   </button>
                   <button type="button" role="tab" aria-selected={inspectorTab === "connections"} className={`space4d-tab${inspectorTab === "connections" ? " active" : ""}`} onClick={() => setInspectorTab("connections")}>
-                    Connections ({nodeDetail?.relationships.length ?? 0})
+                    Connections ({activeNodeDetail?.relationships.length ?? 0})
                   </button>
                   <button type="button" role="tab" aria-selected={inspectorTab === "timeline"} className={`space4d-tab${inspectorTab === "timeline" ? " active" : ""}`} onClick={() => setInspectorTab("timeline")}>
                     Timeline
@@ -701,14 +687,14 @@ export function GraphPage({ project }: Props) {
                   </div>
                 ) : inspectorTab === "connections" ? (
                   <div style={{ display: "flex", flexDirection: "column", gap: 10, overflowY: "auto" }}>
-                    {detailLoading ? <LoadingState label="Loading connections..." /> : detailError ? <ErrorState message={detailError} /> : !nodeDetail || nodeDetail.relationships.length === 0 ? (
+                    {detailLoading ? <LoadingState label="Loading connections..." /> : detailError ? <ErrorState message={detailError} /> : !activeNodeDetail || activeNodeDetail.relationships.length === 0 ? (
                       <EmptyState title="No connections" detail="This node has no edges in the current graph." />
                     ) : (
                       <>
-                        {nodeDetail.relationships.map((edge) => {
+                        {activeNodeDetail.relationships.map((edge) => {
                           const isOutgoing = edge.source === selectedNode.id;
                           const otherId = isOutgoing ? edge.target : edge.source;
-                          const neighbor = nodeDetail.neighbors.find((n) => n.id === otherId);
+                          const neighbor = activeNodeDetail.neighbors.find((n) => n.id === otherId);
                           return (
                             <button
                               key={edge.id}
@@ -735,7 +721,7 @@ export function GraphPage({ project }: Props) {
                         <div className="v">{fmt(selectedNode.timestamp)}</div>
                       </div>
                     </div>
-                    {(nodeDetail?.neighbors || [])
+                    {(activeNodeDetail?.neighbors || [])
                       .filter((n) => n.timestamp)
                       .sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime())
                       .slice(0, 8)
