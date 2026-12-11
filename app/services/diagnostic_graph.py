@@ -50,6 +50,39 @@ def _extract_files(*chunks: str) -> list[str]:
     return files[:15]
 
 
+def _read_source_snippets(root_path: str | None, affected_files: list[str], stack_trace: str) -> list[str]:
+    if not root_path or not affected_files:
+        return []
+    root = Path(root_path).resolve()
+    if not root.is_dir():
+        return []
+
+    line_nums = [int(m) for m in re.findall(r"line\s+(\d+)", stack_trace or "", re.IGNORECASE)]
+    target_line = line_nums[-1] if line_nums else None
+    snippets: list[str] = []
+
+    for rel in affected_files[:3]:
+        try:
+            candidate = (root / rel).resolve()
+            candidate.relative_to(root)
+            if not candidate.is_file():
+                continue
+            lines = candidate.read_text(encoding="utf-8", errors="replace").splitlines()
+            if not lines:
+                continue
+            if target_line and 1 <= target_line <= len(lines):
+                start = max(0, target_line - 10)
+                end = min(len(lines), target_line + 10)
+            else:
+                start = 0
+                end = min(len(lines), 25)
+            numbered = [f"{idx + 1}: {lines[idx]}" for idx in range(start, end)]
+            snippets.append(f"Source snippet ({rel}, lines {start + 1}-{end}):\n" + "\n".join(numbered))
+        except (ValueError, OSError):
+            continue
+    return snippets
+
+
 def _save_agentplay_session(data: dict, project_id: int):
     payload = json.dumps({
         "project_id": project_id,
@@ -346,6 +379,16 @@ def analyse_evidence(state: PulsePilotState):
         "\n".join(state["git_evidence"]),
     )
     affected_files = list(dict.fromkeys(explicit_files + extracted))
+
+    snippets = _read_source_snippets(
+        memory.get("root_path"),
+        affected_files,
+        str(payload.get("stack_trace", "")),
+    )
+    if snippets:
+        evidence.extend(snippets)
+    if memory.get("git_diff"):
+        evidence.append("Working-tree git diff:\n" + str(memory["git_diff"])[:1200])
 
     llm_res = _try_llm_analysis(error_message, evidence, affected_files, memory)
     if llm_res:

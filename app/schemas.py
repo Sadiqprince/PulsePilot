@@ -6,6 +6,11 @@ class ProjectCreate(BaseModel):
     description: str | None = None
     root_path: str | None = None
 
+class ProjectUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=150)
+    description: str | None = None
+    root_path: str | None = None
+
 class ProjectOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -69,6 +74,7 @@ class FileChangeCreate(BaseModel):
     file_path: str = Field(min_length=1, max_length=1000)
     change_type: str = "modified"
     summary: str | None = None
+    feature_id: int | None = None
 
 class FileChangeOut(BaseModel):
     id: int
@@ -76,12 +82,14 @@ class FileChangeOut(BaseModel):
     file_path: str
     change_type: str
     summary: str | None
+    feature_id: int | None = None
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)
 
 class FixCreate(BaseModel):
     project_id: int
     report_id: int | None = None
+    decision_id: int | None = None
     description: str = Field(min_length=1)
     status: str = "suggested"
 
@@ -92,6 +100,7 @@ class FixOut(BaseModel):
     id: int
     project_id: int
     report_id: int | None
+    decision_id: int | None = None
     description: str
     status: str
     created_at: datetime
@@ -137,6 +146,7 @@ class FeatureOut(BaseModel):
 
 class DecisionCreate(BaseModel):
     project_id: int
+    feature_id: int | None = None
     title: str = Field(min_length=1, max_length=200)
     rationale: str | None = None
     alternatives: str | None = None
@@ -145,6 +155,7 @@ class DecisionCreate(BaseModel):
 class DecisionOut(BaseModel):
     id: int
     project_id: int
+    feature_id: int | None = None
     title: str
     rationale: str | None
     alternatives: str | None

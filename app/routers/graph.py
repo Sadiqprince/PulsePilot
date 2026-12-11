@@ -185,8 +185,11 @@ def get_knowledge_graph(
         if in_range(item.created_at):
             dec_id = f"decision:{item.id}"
             add_node(_node(dec_id, "decision", item.title, item.created_at,
-                           rationale=item.rationale, alternatives=item.alternatives))
+                           rationale=item.rationale, alternatives=item.alternatives,
+                           feature_id=item.feature_id))
             add_edge(project_node, dec_id, "has_decision")
+            if item.feature_id is not None:
+                add_edge(f"feature:{item.feature_id}", dec_id, "drives_decision")
 
     # Project activity nodes
     for item in sessions:
@@ -206,6 +209,8 @@ def get_knowledge_graph(
                            affected_files=_json_list(item.affected_files_json),
                            suggested_action=item.suggested_action))
             add_edge(project_node, f"diagnostic_report:{item.id}", "has_diagnosis")
+            if item.feature_id is not None:
+                add_edge(f"feature:{item.feature_id}", f"diagnostic_report:{item.id}", "has_error")
 
     for item in file_changes:
         if in_range(item.created_at):
@@ -213,6 +218,8 @@ def get_knowledge_graph(
                            item.created_at, file_path=item.file_path,
                            change_type=item.change_type, summary=item.summary))
             add_edge(project_node, f"file_change:{item.id}", "has_file_change")
+            if item.feature_id is not None:
+                add_edge(f"feature:{item.feature_id}", f"file_change:{item.id}", "touches_file")
 
     for item in fixes:
         if in_range(item.created_at):
@@ -223,6 +230,8 @@ def get_knowledge_graph(
             add_edge(project_node, fix_id, "has_fix")
             if item.report_id is not None:
                 add_edge(f"diagnostic_report:{item.report_id}", fix_id, "has_suggested_fix")
+            if item.decision_id is not None:
+                add_edge(f"decision:{item.decision_id}", fix_id, "guides_fix")
 
     # Repository and Git history nodes
     repo_name_by_id = {}

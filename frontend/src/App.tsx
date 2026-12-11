@@ -102,6 +102,10 @@ export function App() {
     setProjectError(null);
   };
 
+  const handleProjectUpdated = (updated: Project) => {
+    setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+  };
+
   const handleProjectDeleted = (deletedId: number) => {
     const remaining = projects.filter((p) => p.id !== deletedId);
     const nextId = remaining[0]?.id ?? null;
@@ -128,6 +132,7 @@ export function App() {
             selectedProjectId={selectedProjectId}
             onSelectProject={onSelectProject}
             onProjectCreated={handleProjectCreated}
+            onProjectUpdated={handleProjectUpdated}
             onProjectDeleted={handleProjectDeleted}
             loadingProjects={loadingProjects}
             apiBase={api.baseUrl}

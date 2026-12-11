@@ -1,6 +1,6 @@
 import os
 from dotenv import load_dotenv
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 load_dotenv()
@@ -28,3 +28,20 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def ensure_sqlite_columns(target_engine=engine):
+    """Add new nullable columns to existing SQLite tables without dropping data."""
+    if not str(target_engine.url).startswith("sqlite"):
+        return
+    migrations = [
+        ("diagnostic_reports", "feature_id", "INTEGER"),
+        ("file_changes", "feature_id", "INTEGER"),
+        ("fixes", "decision_id", "INTEGER"),
+        ("decisions", "feature_id", "INTEGER"),
+    ]
+    with target_engine.begin() as conn:
+        for table, column, col_type in migrations:
+            cols = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()}
+            if cols and column not in cols:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {col_type}"))

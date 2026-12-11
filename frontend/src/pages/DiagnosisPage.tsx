@@ -177,38 +177,53 @@ export function DiagnosisPage({ project }: Props) {
         <div className="panel-body">
           {formError ? <ErrorState message={formError} /> : null}
           <form className="form" onSubmit={onSubmit}>
-            <div className="form-row">
-              <div className="form-field">
-                <label htmlFor="diag-error">Error message *</label>
-                <textarea id="diag-error" className="textarea" value={errorMessage} onChange={(e) => setErrorMessage(e.target.value)} placeholder="Paste the main error message..." required />
-              </div>
-              <div className="form-field">
-                <label htmlFor="diag-stack">Stack trace (optional)</label>
-                <textarea id="diag-stack" className="textarea mono" value={stackTrace} onChange={(e) => setStackTrace(e.target.value)} placeholder="Stack trace..." />
-              </div>
+            <div className="form-field">
+              <label htmlFor="diag-error">Paste error, traceback, or console output *</label>
+              <textarea
+                id="diag-error"
+                className="textarea mono"
+                style={{ minHeight: 110 }}
+                value={errorMessage}
+                onChange={(e) => setErrorMessage(e.target.value)}
+                placeholder="Paste any error message or traceback here — PulsePilot automatically reads project memory and matching source files..."
+                required
+              />
             </div>
-            <div className="form-row">
-              <div className="form-field">
-                <label htmlFor="diag-logs">Logs (one per line)</label>
-                <textarea id="diag-logs" className="textarea mono" value={logs} onChange={(e) => setLogs(e.target.value)} placeholder={"error line 1\nerror line 2"} />
+
+            <details>
+              <summary style={{ cursor: "pointer", fontSize: 12, color: "var(--text-muted)", fontWeight: 600 }}>
+                Advanced context (optional)
+              </summary>
+              <div className="form" style={{ marginTop: 12 }}>
+                <div className="form-row">
+                  <div className="form-field">
+                    <label htmlFor="diag-stack">Extra stack trace</label>
+                    <textarea id="diag-stack" className="textarea mono" value={stackTrace} onChange={(e) => setStackTrace(e.target.value)} placeholder="Stack trace..." />
+                  </div>
+                  <div className="form-field">
+                    <label htmlFor="diag-logs">Log lines</label>
+                    <textarea id="diag-logs" className="textarea mono" value={logs} onChange={(e) => setLogs(e.target.value)} placeholder={"error line 1\nerror line 2"} />
+                  </div>
+                </div>
+                <div className="form-row">
+                  <div className="form-field">
+                    <label htmlFor="diag-db">Database events</label>
+                    <textarea id="diag-db" className="textarea mono" value={dbEvents} onChange={(e) => setDbEvents(e.target.value)} placeholder={"sqlite3.OperationalError: ..."} />
+                  </div>
+                  <div className="form-field">
+                    <label htmlFor="diag-files">Source files (comma-separated)</label>
+                    <input id="diag-files" className="input mono" value={sourceFiles} onChange={(e) => setSourceFiles(e.target.value)} placeholder="app/main.py, app/routers/diagnosis.py" />
+                  </div>
+                </div>
+                <div className="form-field">
+                  <label htmlFor="diag-git">Git changes (one per line)</label>
+                  <input id="diag-git" className="input mono" value={gitChanges} onChange={(e) => setGitChanges(e.target.value)} placeholder="M app/main.py" />
+                </div>
               </div>
-              <div className="form-field">
-                <label htmlFor="diag-db">Database events (one per line)</label>
-                <textarea id="diag-db" className="textarea mono" value={dbEvents} onChange={(e) => setDbEvents(e.target.value)} placeholder={"sqlite3.OperationalError: ..."} />
-              </div>
-            </div>
-            <div className="form-row">
-              <div className="form-field">
-                <label htmlFor="diag-files">Source files (one per line or comma-separated)</label>
-                <input id="diag-files" className="input mono" value={sourceFiles} onChange={(e) => setSourceFiles(e.target.value)} placeholder="app/main.py, app/routers/diagnosis.py" />
-              </div>
-              <div className="form-field">
-                <label htmlFor="diag-git">Git changes (one per line)</label>
-                <input id="diag-git" className="input mono" value={gitChanges} onChange={(e) => setGitChanges(e.target.value)} placeholder="M app/main.py" />
-              </div>
-            </div>
+            </details>
+
             <div className="btn-row">
-              <button className="btn primary" type="submit" disabled={!canSubmit}>{submitting ? "Running diagnosis..." : "Run Diagnosis"}</button>
+              <button className="btn primary" type="submit" disabled={!canSubmit}>{submitting ? "Analyzing..." : "Diagnose Error"}</button>
               <span className="help">Project: <span className="mono">#{project.id} {project.name}</span></span>
             </div>
           </form>

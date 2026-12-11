@@ -1,7 +1,9 @@
 import json
+import subprocess
+from pathlib import Path
 from sqlalchemy.orm import Session
 
-from app.models import CodingSession, DiagnosticReport, FileChange, FixRecord, GitScan, Repository
+from app.models import CodingSession, DiagnosticReport, FileChange, FixRecord, GitScan, Project, Repository
 from app.schemas import DiagnoseRequest, DiagnosisResult
 from app.services.diagnostic_graph import run_graph
 
@@ -66,7 +68,28 @@ def _load_memory_context(project_id: int, db: Session | None) -> dict:
     )
     recent_sessions = [s.title for s in sessions]
 
+    project = db.get(Project, project_id)
+    root_path = None
+    git_diff = ""
+    if project and project.root_path:
+        candidate = Path(project.root_path).expanduser().resolve()
+        if candidate.is_dir():
+            root_path = str(candidate)
+            if (candidate / ".git").exists():
+                try:
+                    diff_res = subprocess.run(
+                        ["git", "-C", root_path, "diff", "-U2"],
+                        capture_output=True, text=True, timeout=6,
+                        encoding="utf-8", errors="replace", check=False,
+                    )
+                    if diff_res.returncode == 0 and diff_res.stdout.strip():
+                        git_diff = diff_res.stdout.strip()[:2000]
+                except (subprocess.TimeoutExpired, FileNotFoundError):
+                    pass
+
     return {
+        "root_path": root_path,
+        "git_diff": git_diff,
         "recent_files": recent_files,
         "recent_commits": recent_commits,
         "past_fixes": past_fixes,

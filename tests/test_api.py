@@ -62,6 +62,14 @@ class PulsePilotAPITests(unittest.TestCase):
         self.assertEqual(listed.status_code, 200)
         self.assertTrue(any(p["id"] == project_id for p in listed.json()))
 
+        patched = self.client.patch(
+            f"/api/projects/{project_id}",
+            json={"name": "Renamed App", "root_path": "/tmp/demo"},
+        )
+        self.assertEqual(patched.status_code, 200)
+        self.assertEqual(patched.json()["name"], "Renamed App")
+        self.assertEqual(patched.json()["root_path"], "/tmp/demo")
+
         deleted = self.client.delete(f"/api/projects/{project_id}")
         self.assertEqual(deleted.status_code, 200)
         self.assertTrue(deleted.json()["deleted"])
@@ -173,17 +181,33 @@ class PulsePilotAPITests(unittest.TestCase):
             "/api/decisions",
             json={
                 "project_id": project_id,
+                "feature_id": feat_id,
                 "title": "Use Supabase for auth",
                 "rationale": "Faster setup",
                 "alternatives": "Firebase",
             },
         )
         self.assertEqual(dec.status_code, 201)
+        dec_id = dec.json()["id"]
+
+        fix = self.client.post(
+            "/api/fixes",
+            json={
+                "project_id": project_id,
+                "decision_id": dec_id,
+                "description": "Configure Supabase JWT secret",
+                "status": "applied",
+            },
+        )
+        self.assertEqual(fix.status_code, 201)
 
         graph = self.client.get(f"/api/graph/{project_id}").json()
         node_types = {n["type"] for n in graph["nodes"]}
+        edge_relations = {e["relation"] for e in graph["edges"]}
         self.assertIn("feature", node_types)
         self.assertIn("decision", node_types)
+        self.assertIn("drives_decision", edge_relations)
+        self.assertIn("guides_fix", edge_relations)
 
         handoff = self.client.get(f"/api/projects/{project_id}/handoff")
         self.assertEqual(handoff.status_code, 200)

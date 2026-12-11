@@ -46,6 +46,7 @@ class DiagnosticReport(Base):
     affected_files_json: Mapped[str] = mapped_column(Text, default="[]")
     suggested_action: Mapped[str | None] = mapped_column(Text, nullable=True)
     diagnosis_source: Mapped[str] = mapped_column(String(50), default="demo_fallback")
+    feature_id: Mapped[int | None] = mapped_column(ForeignKey("features.id"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     project: Mapped["Project"] = relationship(back_populates="reports")
 
@@ -56,6 +57,7 @@ class FileChange(Base):
     file_path: Mapped[str] = mapped_column(String(1000), nullable=False)
     change_type: Mapped[str] = mapped_column(String(50), default="modified")
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    feature_id: Mapped[int | None] = mapped_column(ForeignKey("features.id"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
 
 class FixRecord(Base):
@@ -63,6 +65,7 @@ class FixRecord(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
     report_id: Mapped[int | None] = mapped_column(ForeignKey("diagnostic_reports.id"), nullable=True, index=True)
+    decision_id: Mapped[int | None] = mapped_column(ForeignKey("decisions.id"), nullable=True, index=True)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="suggested")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
@@ -124,6 +127,7 @@ class DecisionRecord(Base):
     __tablename__ = "decisions"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    feature_id: Mapped[int | None] = mapped_column(ForeignKey("features.id"), nullable=True, index=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     rationale: Mapped[str | None] = mapped_column(Text, nullable=True)
     alternatives: Mapped[str | None] = mapped_column(Text, nullable=True)

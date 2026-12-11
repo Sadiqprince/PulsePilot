@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import Project
-from app.schemas import ProjectCreate, ProjectOut
+from app.schemas import ProjectCreate, ProjectOut, ProjectUpdate
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -21,6 +21,17 @@ def get_project(project_id: int, db: Session = Depends(get_db)):
     item = db.get(Project, project_id)
     if not item:
         raise HTTPException(status_code=404, detail="Project not found")
+    return item
+
+@router.patch("/{project_id}", response_model=ProjectOut)
+def update_project(project_id: int, payload: ProjectUpdate, db: Session = Depends(get_db)):
+    item = db.get(Project, project_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Project not found")
+    data = payload.model_dump(exclude_unset=True)
+    for k, v in data.items():
+        setattr(item, k, v)
+    db.commit(); db.refresh(item)
     return item
 
 @router.delete("/{project_id}")

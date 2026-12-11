@@ -179,6 +179,11 @@ export function GraphPage({ project }: Props) {
   const [timeIndex, setTimeIndex] = useState(100);
   const [playing, setPlaying] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const dragRef = useRef<{ active: boolean; startX: number; startY: number; origX: number; origY: number }>({
+    active: false, startX: 0, startY: 0, origX: 0, origY: 0,
+  });
   const [inspectorTab, setInspectorTab] = useState<"overview" | "connections" | "timeline">("overview");
 
   const [fallbackNodeId, setFallbackNodeId] = useState<string | null>(null);
@@ -444,17 +449,37 @@ export function GraphPage({ project }: Props) {
                 <button type="button" className="btn" onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.15).toFixed(2))))}>-</button>
                 <span className="badge mono">{Math.round(zoom * 100)}%</span>
                 <button type="button" className="btn" onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.15).toFixed(2))))}>+</button>
-                <button type="button" className="btn" onClick={() => { setZoom(1); setTimeIndex(100); setPlaying(false); setSearchQuery(""); }}>Reset</button>
+                <button type="button" className="btn" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); setTimeIndex(100); setPlaying(false); setSearchQuery(""); }}>Reset</button>
                 <button type="button" className="btn" onClick={() => { refreshNow(); setRefreshKey((k) => k + 1); }}>Refresh</button>
               </div>
             </div>
 
             <div className="space4d-svg-box">
+              {hoveredNodeId ? (() => {
+                const hn = posById.get(hoveredNodeId);
+                return hn ? (
+                  <div style={{ position: "absolute", top: 10, left: 12, zIndex: 5, pointerEvents: "none" }} className="badge info">
+                    {hn.type.replace(/_/g, " ")}: {hn.label}
+                  </div>
+                ) : null;
+              })() : null}
               <svg
-                viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`}
-                style={{ width: `${Math.round(zoom * 100)}%`, maxWidth: "none", height: "auto", minHeight: 540 }}
+                viewBox={`${-pan.x} ${-pan.y} ${CANVAS_W} ${CANVAS_H}`}
+                style={{ width: `${Math.round(zoom * 100)}%`, maxWidth: "none", height: "auto", minHeight: 540, cursor: "grab" }}
                 role="img"
                 aria-label="4D Isometric Knowledge Space"
+                onPointerDown={(ev) => {
+                  if ((ev.target as Element)?.closest("[role='button']")) return;
+                  dragRef.current = { active: true, startX: ev.clientX, startY: ev.clientY, origX: pan.x, origY: pan.y };
+                }}
+                onPointerMove={(ev) => {
+                  if (!dragRef.current.active) return;
+                  const dx = (ev.clientX - dragRef.current.startX) / zoom;
+                  const dy = (ev.clientY - dragRef.current.startY) / zoom;
+                  setPan({ x: dragRef.current.origX + dx, y: dragRef.current.origY + dy });
+                }}
+                onPointerUp={() => { dragRef.current.active = false; }}
+                onPointerLeave={() => { dragRef.current.active = false; }}
               >
                 <defs>
                   <radialGradient id="goalGlow4d" cx="50%" cy="50%" r="50%">
@@ -531,6 +556,8 @@ export function GraphPage({ project }: Props) {
                       tabIndex={0}
                       aria-label={`${node.type.replace(/_/g, " ")}: ${node.label}`}
                       style={{ cursor: "pointer", opacity: dimmed ? 0.3 : 1 }}
+                      onMouseEnter={() => setHoveredNodeId(node.id)}
+                      onMouseLeave={() => setHoveredNodeId((prev) => (prev === node.id ? null : prev))}
                       onClick={() => selectNode(node.id)}
                       onKeyDown={(ev) => {
                         if (ev.key === "Enter" || ev.key === " ") {

@@ -8,6 +8,7 @@ type Props = {
   selectedProjectId: number | null;
   onSelectProject: (id: number) => void;
   onProjectCreated: (project: Project) => void;
+  onProjectUpdated: (project: Project) => void;
   onProjectDeleted: (id: number) => void;
   loadingProjects: boolean;
   apiBase: string;
@@ -32,7 +33,7 @@ function titleForPath(pathname: string): { title: string; sub: string } {
   return { title: "Overview", sub: "Project memory, recent errors, repository state, and activity." };
 }
 
-export function Layout({ projects, selectedProjectId, onSelectProject, onProjectCreated, onProjectDeleted, loadingProjects, apiBase, backendStatus }: Props) {
+export function Layout({ projects, selectedProjectId, onSelectProject, onProjectCreated, onProjectUpdated, onProjectDeleted, loadingProjects, apiBase, backendStatus }: Props) {
   const location = useLocation();
   const { title, sub } = titleForPath(location.pathname);
   const selected = projects.find((p) => p.id === selectedProjectId) || null;
@@ -40,6 +41,7 @@ export function Layout({ projects, selectedProjectId, onSelectProject, onProject
   const search = location.search;
 
   const [showNewProject, setShowNewProject] = useState(false);
+  const [showEditProject, setShowEditProject] = useState(false);
   const [showDeleteProject, setShowDeleteProject] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteErr, setDeleteErr] = useState<string | null>(null);
@@ -48,6 +50,41 @@ export function Layout({ projects, selectedProjectId, onSelectProject, onProject
   const [newRoot, setNewRoot] = useState("");
   const [creating, setCreating] = useState(false);
   const [createErr, setCreateErr] = useState<string | null>(null);
+
+  const [editName, setEditName] = useState("");
+  const [editDesc, setEditDesc] = useState("");
+  const [editRoot, setEditRoot] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editErr, setEditErr] = useState<string | null>(null);
+
+  const openEditModal = () => {
+    if (!selected) return;
+    setEditName(selected.name);
+    setEditDesc(selected.description || "");
+    setEditRoot(selected.root_path || "");
+    setEditErr(null);
+    setShowEditProject(true);
+  };
+
+  const handleUpdateProject = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!selected || !editName.trim()) return;
+    setSavingEdit(true);
+    setEditErr(null);
+    try {
+      const updated = await api.updateProject(selected.id, {
+        name: editName.trim(),
+        description: editDesc.trim() || null,
+        root_path: editRoot.trim() || null,
+      });
+      onProjectUpdated(updated);
+      setShowEditProject(false);
+    } catch (err) {
+      setEditErr(err instanceof Error ? err.message : "Failed to update project.");
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   const handleDelete = async () => {
     if (!selected) return;
@@ -151,9 +188,12 @@ export function Layout({ projects, selectedProjectId, onSelectProject, onProject
             </div>
             <button type="button" className="btn primary" onClick={() => setShowNewProject(true)}>+ New Project</button>
             {selected ? (
-              <button type="button" className="btn" style={{ color: "var(--danger)", borderColor: "rgba(253,164,175,0.3)" }} onClick={() => { setDeleteErr(null); setShowDeleteProject(true); }}>
-                Delete
-              </button>
+              <>
+                <button type="button" className="btn" onClick={openEditModal}>Settings</button>
+                <button type="button" className="btn" style={{ color: "var(--danger)", borderColor: "rgba(253,164,175,0.3)" }} onClick={() => { setDeleteErr(null); setShowDeleteProject(true); }}>
+                  Delete
+                </button>
+              </>
             ) : null}
           </div>
         </header>
@@ -199,6 +239,43 @@ export function Layout({ projects, selectedProjectId, onSelectProject, onProject
           </div>
         </div>
       ) : null}
+      {showEditProject && selected ? (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="edit-project-title">
+          <div className="modal-card">
+            <div className="panel-header">
+              <div>
+                <h2 id="edit-project-title" className="panel-title">Project Settings</h2>
+                <p className="card-sub">Update project name, description, or local folder path.</p>
+              </div>
+              <button type="button" className="btn" onClick={() => setShowEditProject(false)}>Close</button>
+            </div>
+            <div className="panel-body">
+              {editErr ? <div className="state-box err" style={{ marginBottom: 12 }}>{editErr}</div> : null}
+              <form className="form" onSubmit={handleUpdateProject}>
+                <div className="form-field">
+                  <label htmlFor="edit-proj-name">Project Name *</label>
+                  <input id="edit-proj-name" className="input" value={editName} onChange={(e) => setEditName(e.target.value)} required />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="edit-proj-desc">Description</label>
+                  <input id="edit-proj-desc" className="input" value={editDesc} onChange={(e) => setEditDesc(e.target.value)} />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="edit-proj-root">Local Folder Path</label>
+                  <input id="edit-proj-root" className="input mono" value={editRoot} onChange={(e) => setEditRoot(e.target.value)} placeholder="C:\path\to\project" />
+                </div>
+                <div className="btn-row" style={{ justifyContent: "flex-end", marginTop: 4 }}>
+                  <button type="button" className="btn" onClick={() => setShowEditProject(false)}>Cancel</button>
+                  <button type="submit" className="btn primary" disabled={savingEdit || !editName.trim()}>
+                    {savingEdit ? "Saving..." : "Save Changes"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {showDeleteProject && selected ? (
         <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="del-project-title">
           <div className="modal-card">

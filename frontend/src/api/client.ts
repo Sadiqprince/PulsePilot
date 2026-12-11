@@ -86,6 +86,8 @@ export const api = {
   getProjects: () => request<Project[]>("/api/projects"),
   createProject: (payload: { name: string; description?: string | null; root_path?: string | null }) =>
     request<Project>("/api/projects", { method: "POST", body: JSON.stringify(payload) }),
+  updateProject: (id: number, payload: { name?: string; description?: string | null; root_path?: string | null }) =>
+    request<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   deleteProject: (id: number) =>
     request<{ deleted: boolean; id: number }>(`/api/projects/${id}`, { method: "DELETE" }),
   createRepository: (payload: { project_id: number; name: string; local_path: string; remote_url?: string | null }) =>

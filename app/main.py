@@ -1,11 +1,12 @@
 import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.database import Base, engine
+from app.database import Base, engine, ensure_sqlite_columns
 from app import models
 from app.routers import projects, sessions, diagnosis, history, memory, monitor, repositories, graph
 
 Base.metadata.create_all(bind=engine)
+ensure_sqlite_columns(engine)
 app = FastAPI(title="PulsePilot Backend API", version="0.1.0",
               description="Backend for project memory and root-cause diagnosis MVP.")
 app.add_middleware(
