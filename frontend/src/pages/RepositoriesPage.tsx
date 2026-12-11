@@ -1,5 +1,6 @@
 ﻿import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
+import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
@@ -28,6 +29,8 @@ export function RepositoriesPage({ project }: Props) {
   const [repoPath, setRepoPath] = useState("");
   const [repoRemote, setRepoRemote] = useState("");
   const [addingRepo, setAddingRepo] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const { enabled: autoRefresh, setEnabled: setAutoRefresh, tick, refreshNow } = useAutoRefresh(15000, true);
 
   const projectId = project?.id ?? null;
 
@@ -42,6 +45,7 @@ export function RepositoriesPage({ project }: Props) {
         if (cancelled) return;
         setRepos(r);
         setScans(s);
+        setLastUpdated(new Date().toISOString());
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load repositories.");
       } finally {
@@ -49,7 +53,7 @@ export function RepositoriesPage({ project }: Props) {
       }
     })();
     return () => { cancelled = true; };
-  }, [projectId, refreshKey]);
+  }, [projectId, refreshKey, tick]);
 
   const latestScanByRepo = useMemo(() => {
     const map = new Map<number, GitScan>();
@@ -165,7 +169,11 @@ export function RepositoriesPage({ project }: Props) {
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <span className="badge">{repos.length} repos</span>
-            <button className="btn" onClick={() => setRefreshKey((k) => k + 1)} disabled={loading || busyRepoId !== null}>Refresh</button>
+            <label className="badge" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
+              <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} /> auto-refresh
+            </label>
+            <span className="badge mono">{lastUpdated ? `updated ${new Date(lastUpdated).toLocaleTimeString()}` : "not loaded"}</span>
+            <button className="btn" onClick={() => { refreshNow(); setRefreshKey((k) => k + 1); }} disabled={loading || busyRepoId !== null}>{loading ? "Refreshing..." : "Refresh"}</button>
             <button className="btn primary" onClick={scanAll} disabled={loading || busyRepoId !== null || repos.length === 0}>
               {busyRepoId === "all" ? "Scanning all..." : "Scan all"}
             </button>

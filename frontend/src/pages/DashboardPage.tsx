@@ -1,5 +1,6 @@
 ﻿import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
+import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
@@ -92,6 +93,8 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [timeIndex, setTimeIndex] = useState(100);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const { enabled: autoRefresh, setEnabled: setAutoRefresh, tick, refreshNow } = useAutoRefresh(15000, true);
   const [newName, setNewName] = useState("");
   const [newDescription, setNewDescription] = useState("");
   const [newRootPath, setNewRootPath] = useState("");
@@ -120,6 +123,7 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
         setErrors(e);
         setEvents(h.events || []);
         setGraph(g);
+        setLastUpdated(new Date().toISOString());
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load dashboard data.");
       } finally {
@@ -127,7 +131,7 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
       }
     })();
     return () => { cancelled = true; };
-  }, [projectId, refreshKey]);
+  }, [projectId, refreshKey, tick]);
 
   const graphTimes = useMemo(() => {
     const times = (graph?.nodes || [])
@@ -296,9 +300,13 @@ export function DashboardPage({ project, loadingProjects, projectError, backendS
           <div className="panel-header">
             <div>
               <h2 className="panel-title">Structural map (D1 + D2 + D4)</h2>
-              <p className="card-sub">Real project graph rendered as a spatial map. Use time to reveal structure.</p>
+              <p className="card-sub">Real project graph rendered as a spatial map. Use time to reveal structure. {lastUpdated ? `Updated ${new Date(lastUpdated).toLocaleTimeString()}.` : ""}</p>
             </div>
-            <span className="badge info">{filteredGraph ? `${filteredGraph.nodes.length} nodes / ${filteredGraph.edges.length} edges` : "no graph"}</span>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <span className="badge info">{filteredGraph ? `${filteredGraph.nodes.length} nodes / ${filteredGraph.edges.length} edges` : "no graph"}</span>
+              <label className="badge" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}><input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} /> auto</label>
+              <button className="btn" onClick={() => { refreshNow(); setRefreshKey((k) => k + 1); }} disabled={loading}>{loading ? "Refreshing..." : "Refresh"}</button>
+            </div>
           </div>
           <div className="panel-body">
             {loading ? <LoadingState label="Loading project structure..." /> : !graph || graph.nodes.length === 0 ? (

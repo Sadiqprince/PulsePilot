@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
+import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
@@ -56,6 +57,8 @@ export function TimelinePage({ project }: Props) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const { enabled: autoRefresh, setEnabled: setAutoRefresh, tick, refreshNow } = useAutoRefresh(15000, true);
 
   const [typeFilter, setTypeFilter] = useState("all");
   const [query, setQuery] = useState("");
@@ -83,6 +86,7 @@ export function TimelinePage({ project }: Props) {
         const data = await api.getGraphTimeline(projectId);
         if (cancelled) return;
         setEvents(data.events || []);
+        setLastUpdated(new Date().toISOString());
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load timeline.");
       } finally {
@@ -90,7 +94,7 @@ export function TimelinePage({ project }: Props) {
       }
     })();
     return () => { cancelled = true; };
-  }, [projectId, reloadKey]);
+  }, [projectId, reloadKey, tick]);
 
   // Debounced auto-search when user types (uses real /search endpoint)
   useEffect(() => {
@@ -256,7 +260,9 @@ export function TimelinePage({ project }: Props) {
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <span className="badge">{filtered.length} shown</span>
-            <button className="btn" onClick={() => setReloadKey((k) => k + 1)} disabled={loading}>Refresh</button>
+            <label className="badge" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}><input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} /> auto</label>
+            <span className="badge mono">{lastUpdated ? `updated ${new Date(lastUpdated).toLocaleTimeString()}` : "not loaded"}</span>
+            <button className="btn" onClick={() => { refreshNow(); setReloadKey((k) => k + 1); }} disabled={loading}>{loading ? "Refreshing..." : "Refresh"}</button>
           </div>
         </div>
         <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
