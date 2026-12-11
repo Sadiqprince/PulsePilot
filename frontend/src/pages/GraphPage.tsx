@@ -102,13 +102,13 @@ type PositionedNode = GraphNode & {
   color: string;
 };
 
-const CANVAS_W = 920;
-const CANVAS_H = 660;
-const PLANE_CX = 470;
-const PLANE_BASE_Y = 128;
-const PLANE_STEP_Y = 112;
-const PLANE_HALF_W = 280;
-const PLANE_HALF_H = 64;
+const CANVAS_W = 960;
+const CANVAS_H = 700;
+const PLANE_CX = 520;
+const PLANE_BASE_Y = 134;
+const PLANE_STEP_Y = 118;
+const PLANE_HALF_W = 270;
+const PLANE_HALF_H = 66;
 
 function isoProject(planeIndex: number, u: number, v: number): { x: number; y: number } {
   // u, v in [-1, 1] inside an isometric diamond plane
@@ -507,11 +507,11 @@ export function GraphPage({ project }: Props) {
                         strokeWidth="1.2"
                       />
                       <text
-                        x={leftX - 12}
-                        y={cy + 4}
+                        x={leftX - 16}
+                        y={cy + 5}
                         textAnchor="end"
-                        fontSize="12"
-                        fontWeight="600"
+                        fontSize="14"
+                        fontWeight="700"
                         fill={layer.color}
                         style={{ fontFamily: "var(--sans)" }}
                       >
@@ -591,14 +591,14 @@ export function GraphPage({ project }: Props) {
                         strokeWidth="0.8"
                       />
                       <text
-                        x={s + 8}
-                        y={3}
-                        fontSize={isProject ? "12" : "10.5"}
-                        fontWeight={isSelected || isProject ? 700 : 500}
+                        x={s + 10}
+                        y={4}
+                        fontSize={isProject ? "14" : "12.5"}
+                        fontWeight={isSelected || isProject ? 700 : 600}
                         fill={isSelected ? "var(--accent)" : "var(--text)"}
-                        style={{ fontFamily: "var(--sans)", paintOrder: "stroke", stroke: "var(--bg-elev)", strokeWidth: "3px" }}
+                        style={{ fontFamily: "var(--sans)", paintOrder: "stroke", stroke: "var(--bg-elev)", strokeWidth: "4px" }}
                       >
-                        {short(node.label, isProject ? 28 : 22)}
+                        {short(node.label, isProject ? 30 : 24)}
                       </text>
                     </g>
                   );

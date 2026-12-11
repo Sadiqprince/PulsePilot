@@ -147,7 +147,7 @@ export function DashboardPage({
       { label: "Errors", count: errors.length, color: "#F3797E" },
     ];
     const total = raw.reduce((acc, item) => acc + item.count, 0);
-    const radius = 56;
+    const radius = 70;
     const circumference = 2 * Math.PI * radius;
     let offset = 0;
     const segments = raw
@@ -344,39 +344,39 @@ export function DashboardPage({
             {loading ? <LoadingState label="Loading chart..." /> : donutSegments.total === 0 ? (
               <EmptyState title="No data yet" detail="Add features, fixes, repositories, or run a diagnosis to see your breakdown." />
             ) : (
-              <div style={{ display: "flex", alignItems: "center", gap: 24, flexWrap: "wrap" }}>
-                <svg viewBox="0 0 150 150" width="150" height="150" role="img" aria-label="Project memory breakdown donut chart">
-                  <circle cx="75" cy="75" r={donutSegments.radius} fill="none" stroke="var(--bg-elev-2)" strokeWidth="18" />
-                  <g transform="rotate(-90 75 75)">
+              <div style={{ display: "flex", alignItems: "center", gap: 28, flexWrap: "wrap" }}>
+                <svg viewBox="0 0 190 190" width="190" height="190" role="img" aria-label="Project memory breakdown donut chart">
+                  <circle cx="95" cy="95" r={donutSegments.radius} fill="none" stroke="var(--bg-elev-2)" strokeWidth="22" />
+                  <g transform="rotate(-90 95 95)">
                     {donutSegments.segments.map((seg) => (
                       <circle
                         key={seg.label}
-                        cx="75"
-                        cy="75"
+                        cx="95"
+                        cy="95"
                         r={seg.radius}
                         fill="none"
                         stroke={seg.color}
-                        strokeWidth="18"
+                        strokeWidth="22"
                         strokeDasharray={`${seg.dash} ${seg.circumference - seg.dash}`}
                         strokeDashoffset={-seg.offset}
                       />
                     ))}
                   </g>
-                  <text x="75" y="72" textAnchor="middle" fontSize="22" fontWeight="700" fill="var(--text)">
+                  <text x="95" y="92" textAnchor="middle" fontSize="28" fontWeight="700" fill="var(--text)">
                     {donutSegments.total}
                   </text>
-                  <text x="75" y="90" textAnchor="middle" fontSize="11" fill="var(--text-soft)">
-                    total
+                  <text x="95" y="114" textAnchor="middle" fontSize="13" fill="var(--text-soft)">
+                    total items
                   </text>
                 </svg>
 
-                <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: 1, minWidth: 180 }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 10, flex: 1, minWidth: 200 }}>
                   {donutSegments.raw.map((item) => {
                     const pct = donutSegments.total > 0 ? Math.round((item.count / donutSegments.total) * 100) : 0;
                     return (
-                      <div key={item.label} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 13 }}>
-                        <span style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--text-muted)" }}>
-                          <span style={{ width: 10, height: 10, borderRadius: 3, background: item.color, display: "inline-block" }} />
+                      <div key={item.label} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 14 }}>
+                        <span style={{ display: "flex", alignItems: "center", gap: 10, color: "var(--text-muted)", fontWeight: 500 }}>
+                          <span style={{ width: 12, height: 12, borderRadius: 4, background: item.color, display: "inline-block" }} />
                           {item.label}
                         </span>
                         <span className="mono" style={{ color: "var(--text)", fontWeight: 600 }}>
@@ -401,14 +401,14 @@ export function DashboardPage({
           </div>
           <div className="panel-body">
             {loading ? <LoadingState label="Loading progress..." /> : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
                 {fixBars.map((bar) => (
                   <div key={bar.label}>
-                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 5 }}>
-                      <span style={{ color: "var(--text-muted)" }}>{bar.label}</span>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13.5, marginBottom: 6 }}>
+                      <span style={{ color: "var(--text-muted)", fontWeight: 500 }}>{bar.label}</span>
                       <span className="mono" style={{ color: "var(--text)", fontWeight: 600 }}>{bar.count}</span>
                     </div>
-                    <div style={{ height: 10, borderRadius: 999, background: "var(--bg-elev-2)", overflow: "hidden" }}>
+                    <div style={{ height: 12, borderRadius: 999, background: "var(--bg-elev-2)", overflow: "hidden" }}>
                       <div style={{ height: "100%", width: `${bar.widthPct}%`, background: bar.color, borderRadius: 999, transition: "width 0.3s ease" }} />
                     </div>
                   </div>
