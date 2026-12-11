@@ -1,4 +1,5 @@
 ﻿import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
@@ -91,6 +92,7 @@ function layoutNodes(nodes: GraphNode[], width: number, height: number): Positio
 }
 
 export function GraphPage({ project }: Props) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [graph, setGraph] = useState<GraphResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -102,6 +104,18 @@ export function GraphPage({ project }: Props) {
   const [zoom, setZoom] = useState(1);
   const [timeIndex, setTimeIndex] = useState(100);
 
+  useEffect(() => {
+    const nodeFromUrl = searchParams.get("node");
+    if (nodeFromUrl && nodeFromUrl !== selectedNodeId) setSelectedNodeId(nodeFromUrl); // eslint-disable-line react-hooks/set-state-in-effect
+  }, [searchParams, selectedNodeId]);
+
+  const selectNode = (nodeId: string | null) => {
+    setSelectedNodeId(nodeId);
+    const next = new URLSearchParams(searchParams);
+    if (nodeId) next.set("node", nodeId); else next.delete("node");
+    setSearchParams(next, { replace: true });
+  };
+
   const projectId = project?.id ?? null;
 
   useEffect(() => {
@@ -112,6 +126,9 @@ export function GraphPage({ project }: Props) {
       setError(null);
       setGraph(null);
       setSelectedNodeId(null);
+      const next = new URLSearchParams(searchParams);
+      next.delete("node");
+      setSearchParams(next, { replace: true });
       setNodeDetail(null);
       try {
         const data = await api.getGraph(projectId);
@@ -124,7 +141,7 @@ export function GraphPage({ project }: Props) {
       }
     })();
     return () => { cancelled = true; };
-  }, [projectId]);
+  }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!projectId || !selectedNodeId) return;
@@ -341,9 +358,12 @@ export function GraphPage({ project }: Props) {
                         <text textAnchor="middle" dy={r + 15} fontSize="11" fill={selected ? "#eaf2f8" : "#b8c8d8"} style={{ fontFamily: "var(--sans)" }}>
                           {shortLabel(node)}
                         </text>
-                      </g>
-                    );
-                  })}
+                      </g>
+
+                    );
+
+                  })}
+
                 </svg>
               </div>
               <div style={{ marginTop: 10, fontSize: 12, color: "var(--text-soft)" }}>
@@ -429,7 +449,7 @@ export function GraphPage({ project }: Props) {
                     <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8, fontWeight: 600 }}>Neighbors ({nodeDetail.neighbors.length})</div>
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                       {nodeDetail.neighbors.map((n) => (
-                        <button key={n.id} className="btn" style={{ padding: "6px 10px", fontSize: 12 }} onClick={() => setSelectedNodeId(n.id)}>
+                        <button key={n.id} className="btn" style={{ padding: "6px 10px", fontSize: 12 }} onClick={() => selectNode(n.id)}>
                           <span style={{ width: 8, height: 8, borderRadius: 99, background: metaFor(n.type).color, display: "inline-block" }} />
                           <span style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{n.label}</span>
                         </button>

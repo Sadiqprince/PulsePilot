@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
@@ -33,6 +34,7 @@ function toLines(items: string[] | null | undefined): string {
 }
 
 export function DiagnosisPage({ project }: Props) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [errorMessage, setErrorMessage] = useState("");
   const [logs, setLogs] = useState("");
   const [stackTrace, setStackTrace] = useState("");
@@ -67,7 +69,9 @@ export function DiagnosisPage({ project }: Props) {
         const rows = await api.getErrors(project.id);
         if (cancelled) return;
         setHistory(rows);
+        const urlReport = Number(searchParams.get("report"));
         setSelectedReportId((prev) => {
+          if (Number.isFinite(urlReport) && urlReport > 0 && rows.some((r) => r.id === urlReport)) return urlReport;
           if (prev && rows.some((r) => r.id === prev)) return prev;
           return rows[0]?.id ?? null;
         });
@@ -81,7 +85,7 @@ export function DiagnosisPage({ project }: Props) {
       }
     })();
     return () => { cancelled = true; };
-  }, [project?.id, historyRefreshKey]);
+  }, [project?.id, historyRefreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!project?.id || !selectedReportId) return;
@@ -101,6 +105,15 @@ export function DiagnosisPage({ project }: Props) {
     })();
     return () => { cancelled = true; };
   }, [project?.id, selectedReportId]);
+
+  useEffect(() => {
+    if (!selectedReportId) return;
+    const current = Number(searchParams.get("report"));
+    if (current === selectedReportId) return;
+    const next = new URLSearchParams(searchParams);
+    next.set("report", String(selectedReportId));
+    setSearchParams(next, { replace: true });
+  }, [selectedReportId, searchParams, setSearchParams]);
 
   const activeReport = report && selectedReportId && report.id === selectedReportId ? report : null;
 

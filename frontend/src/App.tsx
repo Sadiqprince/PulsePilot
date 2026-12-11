@@ -1,5 +1,5 @@
 ﻿import { useEffect, useMemo, useState } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useSearchParams } from "react-router-dom";
 import { api } from "./api/client";
 import { Layout } from "./components/Layout";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -11,12 +11,19 @@ import type { Project } from "./types/api";
 
 const PROJECT_KEY = "pulsepilot.selectedProjectId";
 
+function readProjectParam(raw: string | null): number | null {
+  const n = raw ? Number(raw) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
 export function App() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(() => {
+    const fromUrl = readProjectParam(new URLSearchParams(window.location.search).get("project"));
+    if (fromUrl) return fromUrl;
     const raw = localStorage.getItem(PROJECT_KEY);
-    const n = raw ? Number(raw) : NaN;
-    return Number.isFinite(n) && n > 0 ? n : null;
+    return readProjectParam(raw);
   });
   const [loadingProjects, setLoadingProjects] = useState(true);
   const [projectError, setProjectError] = useState<string | null>(null);
@@ -54,12 +61,40 @@ export function App() {
     if (selectedProjectId) localStorage.setItem(PROJECT_KEY, String(selectedProjectId));
   }, [selectedProjectId]);
 
+  // Sync selected project into URL (preserve other params like node/report)
+  useEffect(() => {
+    const current = readProjectParam(searchParams.get("project"));
+    if (selectedProjectId && current !== selectedProjectId) {
+      const next = new URLSearchParams(searchParams);
+      next.set("project", String(selectedProjectId));
+      setSearchParams(next, { replace: true });
+    }
+  }, [selectedProjectId, searchParams, setSearchParams]);
+
+  // If URL project param changes (deep link / nav), adopt it
+  useEffect(() => {
+    const fromUrl = readProjectParam(searchParams.get("project"));
+    if (fromUrl && fromUrl !== selectedProjectId && projects.some((p) => p.id === fromUrl)) {
+      setSelectedProjectId(fromUrl); // eslint-disable-line react-hooks/set-state-in-effect
+    }
+  }, [searchParams, projects, selectedProjectId]);
+
   const selectedProject = useMemo(() => projects.find((p) => p.id === selectedProjectId) || null, [projects, selectedProjectId]);
 
   const retryProjects = () => {
     setLoadingProjects(true);
     setProjectError(null);
     setReloadKey((k) => k + 1);
+  };
+
+  const onSelectProject = (id: number) => {
+    setSelectedProjectId(id);
+    const next = new URLSearchParams(searchParams);
+    next.set("project", String(id));
+    // project switch invalidates node/report context
+    next.delete("node");
+    next.delete("report");
+    setSearchParams(next, { replace: true });
   };
 
   const handleProjectCreated = (project: Project) => {
@@ -69,6 +104,11 @@ export function App() {
       return next.sort((a, b) => a.name.localeCompare(b.name));
     });
     setSelectedProjectId(project.id);
+    const next = new URLSearchParams(searchParams);
+    next.set("project", String(project.id));
+    next.delete("node");
+    next.delete("report");
+    setSearchParams(next, { replace: true });
     setBackendStatus("ok");
     setProjectError(null);
   };
@@ -80,7 +120,7 @@ export function App() {
           <Layout
             projects={projects}
             selectedProjectId={selectedProjectId}
-            onSelectProject={setSelectedProjectId}
+            onSelectProject={onSelectProject}
             loadingProjects={loadingProjects}
             apiBase={api.baseUrl}
             backendStatus={backendStatus}

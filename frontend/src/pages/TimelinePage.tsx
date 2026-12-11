@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
@@ -49,6 +50,8 @@ function summarizeNode(node: GraphNode): string {
 }
 
 export function TimelinePage({ project }: Props) {
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [events, setEvents] = useState<GraphTimelineEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -189,7 +192,7 @@ export function TimelinePage({ project }: Props) {
                     const selected = node.id === selectedResultId;
                     const summary = summarizeNode(node);
                     return (
-                      <li key={node.id} className="list-item" onClick={() => setSelectedResultId(node.id)} style={{ cursor: "pointer", background: selected ? "rgba(110,231,183,.06)" : undefined }}>
+                      <li key={node.id} className="list-item" onClick={() => { setSelectedResultId(node.id); const next = new URLSearchParams(searchParams); next.set('node', node.id); if (node.type === 'diagnostic_report' && typeof node.properties?.report_id === 'number') next.set('report', String(node.properties.report_id)); else next.delete('report'); setSearchParams(next,{replace:true}); }} style={{ cursor: "pointer", background: selected ? "rgba(110,231,183,.06)" : undefined }}>
                         <div style={{ minWidth: 0 }}>
                           <p className="list-title" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                             <span style={{ width: 8, height: 8, borderRadius: 99, background: m.color, display: "inline-block", flex: "0 0 auto" }} />
@@ -225,6 +228,12 @@ export function TimelinePage({ project }: Props) {
                         <div className="kv-k">Type</div><div className="kv-v"><span className="badge" style={{ color: metaFor(selectedResult.type).color, borderColor: metaFor(selectedResult.type).color + "55", background: metaFor(selectedResult.type).bg }}>{metaFor(selectedResult.type).label}</span></div>
                         <div className="kv-k">Label</div><div className="kv-v">{selectedResult.label}</div>
                         <div className="kv-k">Timestamp</div><div className="kv-v mono">{fmt(selectedResult.timestamp)}</div>
+                      </div>
+                      <div className="btn-row">
+                        <button className="btn" onClick={() => navigate(`/graph?project=${project.id}&node=${encodeURIComponent(selectedResult.id)}`)}>Open in Graph</button>
+                        {selectedResult.type === "diagnostic_report" && typeof selectedResult.properties?.report_id === "number" ? (
+                          <button className="btn" onClick={() => navigate(`/diagnosis?project=${project.id}&report=${encodeURIComponent(String(selectedResult.properties.report_id))}`)}>Open report</button>
+                        ) : null}
                       </div>
                       <div>
                         <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8, fontWeight: 600 }}>Properties</div>
