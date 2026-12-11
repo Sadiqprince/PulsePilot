@@ -87,6 +87,8 @@ export const api = {
     request<{ id: number; project_id: number; name: string; local_path: string; remote_url: string | null; message?: string }>("/api/repositories", { method: "POST", body: JSON.stringify(payload) }),
   getProject: (id: number) => request<Project>(`/api/projects/${id}`),
   getSessions: (projectId: number) => request<CodingSession[]>(`/api/sessions?project_id=${projectId}`),
+  createSession: (payload: { project_id: number; title: string; source?: string; summary?: string | null; transcript?: string | null }) =>
+    request<CodingSession>("/api/sessions", { method: "POST", body: JSON.stringify(payload) }),
   getErrors: (projectId: number) => request<ErrorSummary[]>(`/api/errors?project_id=${projectId}`),
   getHistory: (projectId: number) => request<HistoryResponse>(`/api/history/${projectId}`),
   getRepositories: (projectId: number) => request<Repository[]>(`/api/repositories?project_id=${projectId}`),
@@ -94,6 +96,10 @@ export const api = {
   scanRepository: (repoId: number) => request<ScanRepositoryResult>(`/api/repositories/${repoId}/scan`, { method: "POST" }),
   scanAll: (projectId: number) => request<ScanAllResult>(`/api/projects/${projectId}/scan-all`, { method: "POST" }),
   getFixes: (projectId: number) => request<FixRecord[]>(`/api/fixes?project_id=${projectId}`),
+  createFix: (payload: { project_id: number; report_id?: number | null; description: string; status?: "suggested" | "applied" | "rejected" }) =>
+    request<FixRecord>("/api/fixes", { method: "POST", body: JSON.stringify(payload) }),
+  updateFix: (fixId: number, status: "suggested" | "applied" | "rejected") =>
+    request<FixRecord>(`/api/fixes/${fixId}`, { method: "PATCH", body: JSON.stringify({ status }) }),
   getGraph: (projectId: number) => request<GraphResponse>(`/api/graph/${projectId}`),
   getGraphTimeline: (projectId: number) => request<GraphTimelineResponse>(`/api/graph/${projectId}/timeline`),
   searchGraph: (projectId: number, q: string, nodeType?: string) => {

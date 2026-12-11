@@ -7,6 +7,7 @@ import { GraphPage } from "./pages/GraphPage";
 import { TimelinePage } from "./pages/TimelinePage";
 import { DiagnosisPage } from "./pages/DiagnosisPage";
 import { RepositoriesPage } from "./pages/RepositoriesPage";
+import { MemoryPage } from "./pages/MemoryPage";
 import type { Project } from "./types/api";
 
 const PROJECT_KEY = "pulsepilot.selectedProjectId";
@@ -144,6 +145,7 @@ export function App() {
         <Route path="/graph" element={<GraphPage project={selectedProject} />} />
         <Route path="/timeline" element={<TimelinePage project={selectedProject} />} />
         <Route path="/diagnosis" element={<DiagnosisPage project={selectedProject} />} />
+        <Route path="/memory" element={<MemoryPage project={selectedProject} />} />
         <Route path="/repositories" element={<RepositoriesPage project={selectedProject} />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

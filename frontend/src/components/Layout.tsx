@@ -18,6 +18,7 @@ const navItems = [
   { to: "/graph", label: "4D Knowledge Space" },
   { to: "/timeline", label: "Timeline & Search" },
   { to: "/diagnosis", label: "Error Diagnosis" },
+  { to: "/memory", label: "Fixes & Sessions" },
   { to: "/repositories", label: "Repositories" },
 ];
 
@@ -25,6 +26,7 @@ function titleForPath(pathname: string): { title: string; sub: string } {
   if (pathname.startsWith("/graph")) return { title: "4D Knowledge Space", sub: "Interactive layered view of project sessions, fixes, files, and errors over time." };
   if (pathname.startsWith("/timeline")) return { title: "Timeline & Search", sub: "Chronological development history and full-text memory search." };
   if (pathname.startsWith("/diagnosis")) return { title: "Error Diagnosis", sub: "Analyze errors and inspect root-cause evidence and suggested fixes." };
+  if (pathname.startsWith("/memory")) return { title: "Fixes & Sessions", sub: "Manage suggested fixes, log coding sessions, and record project decisions." };
   if (pathname.startsWith("/repositories")) return { title: "Repositories", sub: "Connected local Git repositories and scan snapshots." };
   return { title: "Overview", sub: "Project memory, recent errors, repository state, and activity." };
 }
