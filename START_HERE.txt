@@ -1,0 +1,35 @@
+PULSEPILOT BACKEND — START HERE
+
+1. Extract this ZIP.
+2. Open PowerShell in the pulsepilot_backend folder.
+3. Create and activate a fresh virtual environment:
+   py -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+4. Install dependencies:
+   python -m pip install --upgrade pip
+   pip install -r requirements.txt
+5. Copy configuration:
+   Copy-Item .env.example .env
+6. If you use AgentPlay MCP, set AGENTPLAY_SESSION_FILE in .env to the full
+   path of your exported agentplay/v1 JSON file. If left blank, the backend
+   looks for ~/cortex_viz_session.json.
+7. Start the backend:
+   uvicorn app.main:app --reload
+8. Open http://127.0.0.1:8000/docs
+
+DATABASE SAFETY:
+- This release ZIP intentionally excludes pulsepilot.db.
+- Back up your existing pulsepilot.db before replacing application files.
+- Keep your existing database in this folder. Do not overwrite it.
+- SQLAlchemy create_all creates missing tables but does not perform general
+  schema migrations.
+
+GIT:
+- Git must be installed and available on PATH for repository scans.
+- Register each local repository through POST /api/repositories.
+- Run POST /api/projects/{project_id}/scan-all to refresh repository scans
+  and populate the new structured commit metadata/Knowledge Graph nodes.
+
+See README.md for endpoints, configuration and limitations.
+See BACKEND_COMPLETION_REPORT.md for the final Person 1 backend report and
+verification performed for this release.
