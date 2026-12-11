@@ -262,7 +262,7 @@ export function GraphPage({ project }: Props) {
           </div>
           <div className="canvas-toolbar">
             <label className="badge" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}><input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} /> auto</label>
-            <button className="btn" onClick={() => { refreshNow(); setRefreshKey((k) => k + 1); }} disabled={loading}>{loading ? "Refreshing..." : "Refresh"}</button>
+            <button className="btn" onClick={refreshNow} disabled={loading}>{loading ? "Refreshing..." : "Refresh"}</button>
             <label style={{ fontSize: 12, color: "var(--text-muted)" }}>Filter</label>
             <select className="select" style={{ minWidth: 200 }} value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
               <option value="all">All node types</option>
