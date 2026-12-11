@@ -72,6 +72,7 @@ export function App() {
             onSelectProject={setSelectedProjectId}
             loadingProjects={loadingProjects}
             apiBase={api.baseUrl}
+            backendStatus={backendStatus}
           />
         }
       >
