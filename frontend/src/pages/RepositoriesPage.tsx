@@ -173,7 +173,7 @@ export function RepositoriesPage({ project }: Props) {
               <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} /> auto-refresh
             </label>
             <span className="badge mono">{lastUpdated ? `updated ${new Date(lastUpdated).toLocaleTimeString()}` : "not loaded"}</span>
-            <button className="btn" onClick={() => { refreshNow(); setRefreshKey((k) => k + 1); }} disabled={loading || busyRepoId !== null}>{loading ? "Refreshing..." : "Refresh"}</button>
+            <button className="btn" onClick={refreshNow} disabled={loading || busyRepoId !== null}>{loading ? "Refreshing..." : "Refresh"}</button>
             <button className="btn primary" onClick={scanAll} disabled={loading || busyRepoId !== null || repos.length === 0}>
               {busyRepoId === "all" ? "Scanning all..." : "Scan all"}
             </button>
