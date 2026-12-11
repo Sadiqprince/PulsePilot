@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
@@ -36,7 +36,7 @@ function shortLabel(node: GraphNode) {
   return label.length > 34 ? label.slice(0, 32) + "…" : label;
 }
 
-type PositionedNode = GraphNode & { x: number; y: number };
+type PositionedNode = GraphNode & { x: number; y: number; depth: number };
 
 function layoutNodes(nodes: GraphNode[], width: number, height: number): PositionedNode[] {
   const centerX = width / 2;
@@ -59,7 +59,7 @@ function layoutNodes(nodes: GraphNode[], width: number, height: number): Positio
   });
 
   const positioned: PositionedNode[] = [];
-  if (project) positioned.push({ ...project, x: centerX, y: centerY });
+  if (project) positioned.push({ ...project, x: centerX, y: centerY, depth: 0 });
 
   const ringGap = Math.max(140, Math.min(190, (Math.min(width, height) / 2 - 70) / Math.max(1, types.length)));
   types.forEach((type, ringIndex) => {
@@ -70,20 +70,21 @@ function layoutNodes(nodes: GraphNode[], width: number, height: number): Positio
     items.forEach((node, i) => {
       const angle = -Math.PI / 2 + offset + i * angleStep;
       const r = radius + (i % 2 === 0 ? 0 : 18);
+      const depthScale = 1 - ringIndex * 0.03;
       positioned.push({
         ...node,
         x: centerX + Math.cos(angle) * r,
-        y: centerY + Math.sin(angle) * r,
+        y: centerY + Math.sin(angle) * r * 0.82 * depthScale + ringIndex * 6,
+        depth: ringIndex + 1,
       });
     });
   });
 
-  // If no project node, place everything in a grid-ish circle.
   if (!project && positioned.length === 0 && others.length > 0) {
     const radius = Math.min(width, height) / 2 - 60;
     others.forEach((node, i) => {
       const angle = (i / Math.max(others.length, 1)) * Math.PI * 2;
-      positioned.push({ ...node, x: centerX + Math.cos(angle) * radius, y: centerY + Math.sin(angle) * radius });
+      positioned.push({ ...node, x: centerX + Math.cos(angle) * radius, y: centerY + Math.sin(angle) * radius * 0.82, depth: 1 });
     });
   }
   return positioned;
@@ -99,6 +100,7 @@ export function GraphPage({ project }: Props) {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<string>("all");
   const [zoom, setZoom] = useState(1);
+  const [timeIndex, setTimeIndex] = useState(100);
 
   const projectId = project?.id ?? null;
 
@@ -143,28 +145,52 @@ export function GraphPage({ project }: Props) {
     return () => { cancelled = true; };
   }, [projectId, selectedNodeId]);
 
-  const types = useMemo(() => {
-    const set = new Set<string>();
-    for (const n of graph?.nodes || []) set.add(n.type);
-    return [...set].sort((a, b) => a.localeCompare(b));
+  const timePoints = useMemo(() => {
+    const vals = (graph?.nodes || [])
+      .map((n) => n.timestamp)
+      .filter((t): t is string => !!t)
+      .map((t) => new Date(t).getTime())
+      .filter((t) => Number.isFinite(t))
+      .sort((a, b) => a - b);
+    return [...new Set(vals)];
   }, [graph]);
 
-  const filteredNodes = useMemo(() => {
+  const timeCutoff = useMemo(() => {
+    if (timePoints.length === 0) return null;
+    const idx = Math.min(timePoints.length - 1, Math.max(0, Math.round((timeIndex / 100) * (timePoints.length - 1))));
+    return timePoints[idx];
+  }, [timePoints, timeIndex]);
+
+  const timedNodes = useMemo(() => {
     const nodes = graph?.nodes || [];
-    if (typeFilter === "all") return nodes;
-    // keep project node for context when filtering
-    return nodes.filter((n) => n.type === typeFilter || n.type === "project");
-  }, [graph, typeFilter]);
+    if (timeCutoff == null) return nodes;
+    return nodes.filter((n) => {
+      if (!n.timestamp) return true; // structural nodes remain visible
+      const t = new Date(n.timestamp).getTime();
+      return !Number.isFinite(t) || t <= timeCutoff;
+    });
+  }, [graph, timeCutoff]);
+
+  const types = useMemo(() => {
+    const set = new Set<string>();
+    for (const n of timedNodes) set.add(n.type);
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [timedNodes]);
+
+  const filteredNodes = useMemo(() => {
+    if (typeFilter === "all") return timedNodes;
+    return timedNodes.filter((n) => n.type === typeFilter || n.type === "project");
+  }, [timedNodes, typeFilter]);
 
   const filteredNodeIds = useMemo(() => new Set(filteredNodes.map((n) => n.id)), [filteredNodes]);
   const filteredEdges = useMemo(() => (graph?.edges || []).filter((e) => filteredNodeIds.has(e.source) && filteredNodeIds.has(e.target)), [graph, filteredNodeIds]);
 
   const size = useMemo(() => {
     const count = filteredNodes.length;
-    const base = 900;
+    const base = 980;
     const extra = Math.max(0, count - 20) * 18;
-    const dim = Math.min(1800, base + extra);
-    return { width: dim, height: Math.max(700, Math.round(dim * 0.72)) };
+    const dim = Math.min(1900, base + extra);
+    return { width: dim, height: Math.max(720, Math.round(dim * 0.68)) };
   }, [filteredNodes.length]);
 
   const positioned = useMemo(() => layoutNodes(filteredNodes, size.width, size.height), [filteredNodes, size]);
@@ -186,7 +212,7 @@ export function GraphPage({ project }: Props) {
     return [...set].sort();
   }, [graph]);
 
-  if (!project) return <EmptyState title="No project selected" detail="Select a project to view its knowledge graph." />;
+  if (!project) return <EmptyState title="No project selected" detail="Select a project to view its 4D knowledge graph." />;
   if (loading) return <LoadingState label="Loading knowledge graph..." />;
   if (error) return <ErrorState message={error} />;
   if (!graph) return <EmptyState title="No graph data" detail="No graph response was returned for this project." />;
@@ -194,23 +220,23 @@ export function GraphPage({ project }: Props) {
   return (
     <>
       <div className="grid-cards" style={{ gridTemplateColumns: "repeat(4, minmax(0,1fr))" }}>
-        <div className="card"><div className="stat-label">Nodes</div><div className="stat-value">{graph.counts.nodes}</div><div className="stat-meta">Graph entities</div></div>
-        <div className="card"><div className="stat-label">Edges</div><div className="stat-value">{graph.counts.edges}</div><div className="stat-meta">Relationships</div></div>
-        <div className="card"><div className="stat-label">Node types</div><div className="stat-value">{types.length}</div><div className="stat-meta">In this project graph</div></div>
-        <div className="card"><div className="stat-label">Relation types</div><div className="stat-value">{relationTypes.length}</div><div className="stat-meta">Relationship kinds</div></div>
+        <div className="card"><div className="stat-label">D1 · Structure</div><div className="stat-value">{filteredNodes.length}</div><div className="stat-meta">{graph.counts.nodes} total nodes in project graph</div></div>
+        <div className="card"><div className="stat-label">D2 · Relations</div><div className="stat-value">{filteredEdges.length}</div><div className="stat-meta">{graph.counts.edges} total edges / {relationTypes.length} relation types</div></div>
+        <div className="card"><div className="stat-label">D3 · State</div><div className="stat-value">{types.length}</div><div className="stat-meta">Visible node types in current view</div></div>
+        <div className="card"><div className="stat-label">D4 · Time</div><div className="stat-value">{timePoints.length}</div><div className="stat-meta">{timeCutoff ? `Showing up to ${new Date(timeCutoff).toLocaleDateString()}` : "No timestamps on nodes"}</div></div>
       </div>
 
       <div className="panel">
         <div className="panel-header">
           <div>
-            <h2 className="panel-title">Knowledge Graph</h2>
-            <p className="card-sub">Project #{project.id} · {project.name} · source: {graph.graph_type}</p>
+            <h2 className="panel-title">4D Knowledge Graph</h2>
+            <p className="card-sub">Project #{project.id} · {project.name} · structure + relations + state + time (source: {graph.graph_type})</p>
           </div>
-          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <div className="canvas-toolbar">
             <label style={{ fontSize: 12, color: "var(--text-muted)" }}>Filter</label>
             <select className="select" style={{ minWidth: 200 }} value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
               <option value="all">All node types</option>
-              {types.map((t) => <option key={t} value={t}>{metaFor(t).label} ({(graph.nodes || []).filter(n => n.type === t).length})</option>)}
+              {types.map((t) => <option key={t} value={t}>{metaFor(t).label} ({timedNodes.filter(n => n.type === t).length})</option>)}
             </select>
             <button className="btn" onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.1).toFixed(2)))}>-</button>
             <span className="mono" style={{ fontSize: 12, color: "var(--text-muted)", minWidth: 42, textAlign: "center" }}>{Math.round(zoom * 100)}%</span>
@@ -222,22 +248,33 @@ export function GraphPage({ project }: Props) {
             <EmptyState title="No graph nodes yet" detail="As the project collects sessions, diagnoses, repositories, and scans, graph nodes will appear here." />
           ) : (
             <>
+              <div className="timebar" style={{ marginTop: 0, marginBottom: 14 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "center", marginBottom: 8 }}>
+                  <div style={{ fontSize: 12, fontWeight: 650, color: "var(--text)" }}>D4 Time dimension</div>
+                  <span className="badge">{timeCutoff ? `Up to ${new Date(timeCutoff).toLocaleString()}` : "No timestamped nodes"}</span>
+                </div>
+                <div className="timebar-row">
+                  <span style={{ fontSize: 11, color: "var(--text-soft)" }}>past</span>
+                  <input type="range" min={0} max={100} value={timePoints.length === 0 ? 100 : timeIndex} onChange={(e) => setTimeIndex(Number(e.target.value))} disabled={timePoints.length === 0} aria-label="Graph time scrubber" />
+                  <span style={{ fontSize: 11, color: "var(--text-soft)" }}>now</span>
+                </div>
+                <div className="timebar-meta">
+                  <span>{timePoints.length > 0 ? new Date(timePoints[0]).toLocaleDateString() : "—"}</span>
+                  <span>{timePoints.length > 0 ? `${Math.max(1, Math.round((timeIndex / 100) * timePoints.length))}/${timePoints.length} time points · undated structural nodes stay visible` : "Timestamped graph nodes will enable time replay"}</span>
+                  <span>{timePoints.length > 0 ? new Date(timePoints[timePoints.length - 1]).toLocaleDateString() : "—"}</span>
+                </div>
+              </div>
+
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
                 {types.map((t) => {
                   const m = metaFor(t);
-                  const count = graph.nodes.filter((n) => n.type === t).length;
+                  const count = timedNodes.filter((n) => n.type === t).length;
                   return (
                     <button
                       key={t}
                       className="badge"
                       onClick={() => setTypeFilter((cur) => (cur === t ? "all" : t))}
-                      style={{
-                        cursor: "pointer",
-                        borderColor: m.color + "55",
-                        color: m.color,
-                        background: typeFilter === t ? m.bg : "rgba(255,255,255,.02)",
-                        boxShadow: typeFilter === t ? `inset 0 0 0 1px ${m.color}55` : undefined,
-                      }}
+                      style={{ cursor: "pointer", borderColor: m.color + "55", color: m.color, background: typeFilter === t ? m.bg : "rgba(255,255,255,.02)", boxShadow: typeFilter === t ? `inset 0 0 0 1px ${m.color}55` : undefined }}
                       title={`Show ${m.label} nodes`}
                     >
                       <span style={{ width: 8, height: 8, borderRadius: 99, background: m.color, display: "inline-block" }} />
@@ -247,25 +284,30 @@ export function GraphPage({ project }: Props) {
                 })}
               </div>
 
-              <div style={{ border: "1px solid var(--border)", borderRadius: 10, background: "#0a1016", overflow: "auto", maxHeight: 720 }}>
+              <div className="canvas-wrap" style={{ maxHeight: 760 }}>
                 <svg
-                  width={Math.max(600, size.width * zoom)}
-                  height={Math.max(420, size.height * zoom)}
+                  width={Math.max(700, size.width * zoom)}
+                  height={Math.max(460, size.height * zoom)}
                   viewBox={`0 0 ${size.width} ${size.height}`}
                   role="img"
                   aria-label="Project knowledge graph"
                   style={{ display: "block", minWidth: "100%" }}
                 >
                   <defs>
-                    <filter id="glow"><feDropShadow dx="0" dy="0" stdDeviation="3" floodColor="#6ee7b7" floodOpacity="0.35" /></filter>
+                    <filter id="glow"><feDropShadow dx="0" dy="0" stdDeviation="4" floodColor="#5eead4" floodOpacity="0.35" /></filter>
+                    <radialGradient id="bgGlow" cx="50%" cy="45%" r="50%">
+                      <stop offset="0%" stopColor="rgba(96,165,250,.18)" />
+                      <stop offset="100%" stopColor="rgba(96,165,250,0)" />
+                    </radialGradient>
                   </defs>
-                  <g opacity={0.25}>
-                    {[...Array(12)].map((_, i) => (
-                      <line key={`v${i}`} x1={(i * size.width) / 12} y1={0} x2={(i * size.width) / 12} y2={size.height} stroke="#223041" strokeWidth="1" />
+                  <rect x="0" y="0" width={size.width} height={size.height} fill="transparent" />
+                  <ellipse cx={size.width / 2} cy={size.height / 2} rx={Math.min(size.width, size.height) * 0.38} ry={Math.min(size.width, size.height) * 0.24} fill="url(#bgGlow)" />
+                  <g opacity={0.22} stroke="#2a3f55" strokeWidth="1">
+                    {[0.18, 0.3, 0.42, 0.54].map((p) => (
+                      <ellipse key={p} cx={size.width / 2} cy={size.height / 2} rx={size.width * p} ry={size.height * p * 0.72} fill="none" />
                     ))}
-                    {[...Array(8)].map((_, i) => (
-                      <line key={`h${i}`} x1={0} y1={(i * size.height) / 8} x2={size.width} y2={(i * size.height) / 8} stroke="#223041" strokeWidth="1" />
-                    ))}
+                    <line x1={size.width / 2} y1={20} x2={size.width / 2} y2={size.height - 20} />
+                    <line x1={40} y1={size.height / 2} x2={size.width - 40} y2={size.height / 2} />
                   </g>
 
                   {filteredEdges.map((edge) => {
@@ -275,12 +317,8 @@ export function GraphPage({ project }: Props) {
                     const active = connectedEdgeIds.has(edge.id);
                     const faded = selectedNodeId ? !active : false;
                     return (
-                      <g key={edge.id} opacity={faded ? 0.15 : active ? 1 : 0.55}>
-                        <line
-                          x1={a.x} y1={a.y} x2={b.x} y2={b.y}
-                          stroke={active ? "#6ee7b7" : "#6b7f93"}
-                          strokeWidth={active ? 2.2 : 1.1}
-                        />
+                      <g key={edge.id} opacity={faded ? 0.12 : active ? 1 : 0.45}>
+                        <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={active ? "#5eead4" : "#7693ad"} strokeWidth={active ? 2.2 : 1.1} />
                       </g>
                     );
                   })}
@@ -288,33 +326,28 @@ export function GraphPage({ project }: Props) {
                   {positioned.map((node) => {
                     const m = metaFor(node.type);
                     const selected = node.id === selectedNodeId;
-                    const dimmed = selectedNodeId ? !(selected || connectedEdgeIds.size === 0 || [...(graph.edges || [])].some((e) => (e.source === selectedNodeId && e.target === node.id) || (e.target === selectedNodeId && e.source === node.id))) : false;
+                    const isNeighbor = !!selectedNodeId && [...(graph.edges || [])].some((e) => (e.source === selectedNodeId && e.target === node.id) || (e.target === selectedNodeId && e.source === node.id));
+                    const dimmed = selectedNodeId ? !(selected || isNeighbor) : false;
                     const isProject = node.type === "project";
-                    const r = isProject ? 28 : 20;
+                    const r = isProject ? 30 : Math.max(16, 22 - node.depth * 0.8);
                     return (
-                      <g
-                        key={node.id}
-                        transform={`translate(${node.x},${node.y})`}
-                        onClick={() => setSelectedNodeId((cur) => (cur === node.id ? null : node.id))}
-                        style={{ cursor: "pointer" }}
-                        opacity={dimmed ? 0.25 : 1}
-                      >
-                        {selected ? <circle r={r + 6} fill="none" stroke={m.color} strokeWidth="2" opacity="0.9" /> : null}
-                        <circle r={r} fill={isProject ? "#112b26" : "#121b24"} stroke={selected ? m.color : m.color + "aa"} strokeWidth={selected ? 2.5 : 1.5} filter={selected ? "url(#glow)" : undefined} />
+                      <g key={node.id} transform={`translate(${node.x},${node.y})`} onClick={() => setSelectedNodeId((cur) => (cur === node.id ? null : node.id))} style={{ cursor: "pointer" }} opacity={dimmed ? 0.2 : 1}>
+                        {selected ? <circle r={r + 7} fill="none" stroke={m.color} strokeWidth="2" opacity="0.95" /> : null}
+                        <circle r={r} fill={isProject ? "#112d34" : "#111a24"} stroke={selected ? m.color : m.color + "aa"} strokeWidth={selected ? 2.4 : 1.4} filter={selected ? "url(#glow)" : undefined} />
                         <circle r={r - 6} fill={m.bg} stroke="none" />
-                        <text textAnchor="middle" dy="4" fontSize={isProject ? "11" : "10"} fill={m.color} style={{ fontFamily: "var(--mono)", fontWeight: 700 }}>
-                          {node.type === "project" ? "PRJ" : node.type.split("_").slice(0, 2).map(s => s[0]?.toUpperCase() || "").join("")}
+                        <text textAnchor="middle" dy="4" fontSize={isProject ? "10" : "9"} fill={m.color} style={{ fontFamily: "var(--mono)", fontWeight: 700 }}>
+                          {node.type === "project" ? "CORE" : node.type.split("_").slice(0, 2).map(s => s[0]?.toUpperCase() || "").join("")}
                         </text>
-                        <text textAnchor="middle" dy={r + 16} fontSize="11" fill={selected ? "#e6edf3" : "#b7c5d3"} style={{ fontFamily: "var(--sans)" }}>
+                        <text textAnchor="middle" dy={r + 15} fontSize="11" fill={selected ? "#eaf2f8" : "#b8c8d8"} style={{ fontFamily: "var(--sans)" }}>
                           {shortLabel(node)}
                         </text>
-                      </g>
-                    );
-                  })}
+                      </g>
+                    );
+                  })}
                 </svg>
               </div>
               <div style={{ marginTop: 10, fontSize: 12, color: "var(--text-soft)" }}>
-                Tip: click a node to inspect details and relationships. Use the type filter/legend to focus the graph.
+                D1 structure is the spatial layout, D2 relations are edges, D3 state is node type/color + selected diagnosis context, D4 time is the scrubber. Click a node to inspect real details.
               </div>
             </>
           )}
@@ -326,7 +359,7 @@ export function GraphPage({ project }: Props) {
           <div className="panel-header">
             <div>
               <h2 className="panel-title">Node details</h2>
-              <p className="card-sub">Selected node properties (from graph response)</p>
+              <p className="card-sub">Selected node properties (real graph response)</p>
             </div>
             {selectedNode ? <span className="badge info mono">{selectedNode.type}</span> : <span className="badge">none selected</span>}
           </div>
@@ -381,7 +414,7 @@ export function GraphPage({ project }: Props) {
                         <div style={{ minWidth: 0 }}>
                           <p className="list-title" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                             <span className="pill">{r.relation}</span>
-                            <span style={{ color: "var(--text-soft)", fontSize: 11 }}>{direction === "out" ? "?" : "?"}</span>
+                            <span style={{ color: "var(--text-soft)", fontSize: 11 }}>{direction === "out" ? "→" : "←"}</span>
                             <span>{other?.label || otherId}</span>
                           </p>
                           <p className="list-meta mono">{otherId}</p>
@@ -412,3 +445,5 @@ export function GraphPage({ project }: Props) {
     </>
   );
 }
+
+
