@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
+import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
@@ -8,7 +9,7 @@ import type { GitScan, Project, Repository } from "../types/api";
 type Props = { project: Project | null };
 
 function fmt(value: string | null | undefined) {
-  if (!value) return "—";
+  if (!value) return "-";
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
 }
@@ -24,6 +25,13 @@ export function RepositoriesPage({ project }: Props) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
 
+  const [repoName, setRepoName] = useState("");
+  const [repoPath, setRepoPath] = useState("");
+  const [repoRemote, setRepoRemote] = useState("");
+  const [addingRepo, setAddingRepo] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const { enabled: autoRefresh, setEnabled: setAutoRefresh, tick, refreshNow } = useAutoRefresh(15000, true);
+
   const projectId = project?.id ?? null;
 
   useEffect(() => {
@@ -37,6 +45,7 @@ export function RepositoriesPage({ project }: Props) {
         if (cancelled) return;
         setRepos(r);
         setScans(s);
+        setLastUpdated(new Date().toISOString());
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load repositories.");
       } finally {
@@ -44,7 +53,7 @@ export function RepositoriesPage({ project }: Props) {
       }
     })();
     return () => { cancelled = true; };
-  }, [projectId, refreshKey]);
+  }, [projectId, refreshKey, tick]);
 
   const latestScanByRepo = useMemo(() => {
     const map = new Map<number, GitScan>();
@@ -89,10 +98,69 @@ export function RepositoriesPage({ project }: Props) {
     }
   };
 
+  const addRepository = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!projectId) return;
+    const name = repoName.trim();
+    const local_path = repoPath.trim();
+    if (!name || !local_path) {
+      setActionError("Repository name and local path are required.");
+      return;
+    }
+    setAddingRepo(true);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      const res = await api.createRepository({
+        project_id: projectId,
+        name,
+        local_path,
+        remote_url: repoRemote.trim() || null,
+      });
+      setActionMessage(res.message || `Repository "${res.name}" connected.`);
+      setRepoName("");
+      setRepoPath("");
+      setRepoRemote("");
+      setRefreshKey((k) => k + 1);
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Failed to connect repository.");
+    } finally {
+      setAddingRepo(false);
+    }
+  };
+
   if (!project) return <EmptyState title="No project selected" detail="Select a project to view repositories." />;
 
   return (
     <>
+      <div className="panel">
+        <div className="panel-header">
+          <div>
+            <h2 className="panel-title">Connect repository</h2>
+            <p className="card-sub">Register a local git repo for this project (real POST /api/repositories).</p>
+          </div>
+          <span className="badge info mono">project #{project.id}</span>
+        </div>
+        <div className="panel-body">
+          <form onSubmit={addRepository} style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1.4fr) minmax(0,1fr) auto", gap: 12, alignItems: "end" }}>
+            <div className="form-field">
+              <label htmlFor="repo-name">Name *</label>
+              <input id="repo-name" className="input" value={repoName} onChange={(e) => setRepoName(e.target.value)} placeholder="PulsePilot" />
+            </div>
+            <div className="form-field">
+              <label htmlFor="repo-path">Local path *</label>
+              <input id="repo-path" className="input mono" value={repoPath} onChange={(e) => setRepoPath(e.target.value)} placeholder="C:\\\\path\\\\to\\\\repo" />
+            </div>
+            <div className="form-field">
+              <label htmlFor="repo-remote">Remote URL (optional)</label>
+              <input id="repo-remote" className="input mono" value={repoRemote} onChange={(e) => setRepoRemote(e.target.value)} placeholder="https://github.com/org/repo.git" />
+            </div>
+            <button className="btn primary" type="submit" disabled={addingRepo || !projectId}>{addingRepo ? "Connecting..." : "Connect repo"}</button>
+          </form>
+          <div className="help" style={{ marginTop: 10 }}>Use a local Git working tree path on the backend machine. Then run Scan/Scan all to populate graph & history.</div>
+        </div>
+      </div>
+
       <div className="panel">
         <div className="panel-header">
           <div>
@@ -101,7 +169,11 @@ export function RepositoriesPage({ project }: Props) {
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <span className="badge">{repos.length} repos</span>
-            <button className="btn" onClick={() => setRefreshKey((k) => k + 1)} disabled={loading || busyRepoId !== null}>Refresh</button>
+            <label className="badge" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
+              <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} /> auto-refresh
+            </label>
+            <span className="badge mono">{lastUpdated ? `updated ${new Date(lastUpdated).toLocaleTimeString()}` : "not loaded"}</span>
+            <button className="btn" onClick={refreshNow} disabled={loading || busyRepoId !== null}>{loading ? "Refreshing..." : "Refresh"}</button>
             <button className="btn primary" onClick={scanAll} disabled={loading || busyRepoId !== null || repos.length === 0}>
               {busyRepoId === "all" ? "Scanning all..." : "Scan all"}
             </button>
@@ -141,9 +213,9 @@ export function RepositoriesPage({ project }: Props) {
                           {scan?.head_commit ? (
                             <>
                               <div className="mono" style={{ fontSize: 12, color: "var(--text)" }}>{scan.head_commit.slice(0, 12)}</div>
-                              <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>{scan.commit_subject || "—"}</div>
+                              <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>{scan.commit_subject || "â€”"}</div>
                             </>
-                          ) : <span style={{ color: "var(--text-soft)" }}>—</span>}
+                          ) : <span style={{ color: "var(--text-soft)" }}>â€”</span>}
                         </td>
                         <td>
                           {scan ? (
@@ -226,7 +298,7 @@ export function RepositoriesPage({ project }: Props) {
                             <div style={{ minWidth: 0 }}>
                               <span className="mono" style={{ color: "var(--text-soft)", marginRight: 8 }}>{c.short_hash || c.hash.slice(0, 8)}</span>
                               <span style={{ color: "var(--text)" }}>{c.subject}</span>
-                              <span style={{ color: "var(--text-soft)" }}> — {c.author}</span>
+                              <span style={{ color: "var(--text-soft)" }}> â€” {c.author}</span>
                             </div>
                             <div className="mono" style={{ color: "var(--text-soft)", whiteSpace: "nowrap" }}>{fmt(c.timestamp)}</div>
                           </div>
@@ -243,3 +315,6 @@ export function RepositoriesPage({ project }: Props) {
     </>
   );
 }
+
+
+

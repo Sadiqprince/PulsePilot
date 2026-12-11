@@ -31,6 +31,7 @@ export function Layout({ projects, selectedProjectId, onSelectProject, loadingPr
   const { title, sub } = titleForPath(location.pathname);
   const selected = projects.find((p) => p.id === selectedProjectId) || null;
   const apiBadge = backendStatus === "ok" ? { cls: "badge ok", text: "API connected" } : backendStatus === "down" ? { cls: "badge err", text: "API unreachable" } : { cls: "badge", text: "API status unknown" };
+  const search = location.search;
 
   return (
     <div className="app-shell">
@@ -48,7 +49,7 @@ export function Layout({ projects, selectedProjectId, onSelectProject, loadingPr
           {navItems.map((item) => (
             <NavLink
               key={item.to}
-              to={item.to}
+              to={{ pathname: item.to, search }}
               end={item.end}
               className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
             >

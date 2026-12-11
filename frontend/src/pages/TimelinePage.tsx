@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
+import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
@@ -26,7 +28,7 @@ function metaFor(type: string) {
 }
 
 function fmt(value: string | null | undefined) {
-  if (!value) return "—";
+  if (!value) return "-";
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
 }
@@ -49,10 +51,14 @@ function summarizeNode(node: GraphNode): string {
 }
 
 export function TimelinePage({ project }: Props) {
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [events, setEvents] = useState<GraphTimelineEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const { enabled: autoRefresh, setEnabled: setAutoRefresh, tick, refreshNow } = useAutoRefresh(15000, true);
 
   const [typeFilter, setTypeFilter] = useState("all");
   const [query, setQuery] = useState("");
@@ -80,6 +86,7 @@ export function TimelinePage({ project }: Props) {
         const data = await api.getGraphTimeline(projectId);
         if (cancelled) return;
         setEvents(data.events || []);
+        setLastUpdated(new Date().toISOString());
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load timeline.");
       } finally {
@@ -87,7 +94,7 @@ export function TimelinePage({ project }: Props) {
       }
     })();
     return () => { cancelled = true; };
-  }, [projectId, reloadKey]);
+  }, [projectId, reloadKey, tick]);
 
   // Debounced auto-search when user types (uses real /search endpoint)
   useEffect(() => {
@@ -189,7 +196,7 @@ export function TimelinePage({ project }: Props) {
                     const selected = node.id === selectedResultId;
                     const summary = summarizeNode(node);
                     return (
-                      <li key={node.id} className="list-item" onClick={() => setSelectedResultId(node.id)} style={{ cursor: "pointer", background: selected ? "rgba(110,231,183,.06)" : undefined }}>
+                      <li key={node.id} className="list-item" onClick={() => { setSelectedResultId(node.id); const next = new URLSearchParams(searchParams); next.set('node', node.id); if (node.type === 'diagnostic_report' && typeof node.properties?.report_id === 'number') next.set('report', String(node.properties.report_id)); else next.delete('report'); setSearchParams(next,{replace:true}); }} style={{ cursor: "pointer", background: selected ? "rgba(110,231,183,.06)" : undefined }}>
                         <div style={{ minWidth: 0 }}>
                           <p className="list-title" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                             <span style={{ width: 8, height: 8, borderRadius: 99, background: m.color, display: "inline-block", flex: "0 0 auto" }} />
@@ -226,6 +233,12 @@ export function TimelinePage({ project }: Props) {
                         <div className="kv-k">Label</div><div className="kv-v">{selectedResult.label}</div>
                         <div className="kv-k">Timestamp</div><div className="kv-v mono">{fmt(selectedResult.timestamp)}</div>
                       </div>
+                      <div className="btn-row">
+                        <button className="btn" onClick={() => navigate(`/graph?project=${project.id}&node=${encodeURIComponent(selectedResult.id)}`)}>Open in Graph</button>
+                        {selectedResult.type === "diagnostic_report" && typeof selectedResult.properties?.report_id === "number" ? (
+                          <button className="btn" onClick={() => navigate(`/diagnosis?project=${project.id}&report=${encodeURIComponent(String(selectedResult.properties.report_id))}`)}>Open report</button>
+                        ) : null}
+                      </div>
                       <div>
                         <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8, fontWeight: 600 }}>Properties</div>
                         <pre className="pre">{JSON.stringify(selectedResult.properties || {}, null, 2)}</pre>
@@ -247,7 +260,9 @@ export function TimelinePage({ project }: Props) {
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <span className="badge">{filtered.length} shown</span>
-            <button className="btn" onClick={() => setReloadKey((k) => k + 1)} disabled={loading}>Refresh</button>
+            <label className="badge" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}><input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} /> auto</label>
+            <span className="badge mono">{lastUpdated ? `updated ${new Date(lastUpdated).toLocaleTimeString()}` : "not loaded"}</span>
+            <button className="btn" onClick={refreshNow} disabled={loading}>{loading ? "Refreshing..." : "Refresh"}</button>
           </div>
         </div>
         <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 14 }}>

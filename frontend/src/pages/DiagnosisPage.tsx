@@ -1,21 +1,23 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useAutoRefresh } from "../hooks/useAutoRefresh";
+import { useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
-import type { DiagnosisReport, Project } from "../types/api";
+import type { DiagnosisReport, ErrorSummary, Project } from "../types/api";
 
 type Props = { project: Project | null };
 
 function linesToArray(value: string): string[] {
   return value
-    .split(/\r?\n|,/)
+    .split(/\r?\n|,/) 
     .map((s) => s.trim())
     .filter(Boolean);
 }
 
 function fmt(value: string | null | undefined) {
-  if (!value) return "—";
+  if (!value) return "-";
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
 }
@@ -28,42 +30,117 @@ function confidenceLabel(confidence: number | null) {
   return { text: `${pct}% confidence`, tone: "badge err" };
 }
 
+function toLines(items: string[] | null | undefined): string {
+  return (items || []).join("\n");
+}
+
 export function DiagnosisPage({ project }: Props) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [errorMessage, setErrorMessage] = useState("");
   const [logs, setLogs] = useState("");
   const [stackTrace, setStackTrace] = useState("");
   const [dbEvents, setDbEvents] = useState("");
   const [sourceFiles, setSourceFiles] = useState("");
   const [gitChanges, setGitChanges] = useState("");
+
   const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [report, setReport] = useState<DiagnosisReport | null>(null);
 
-  const canSubmit = !!project && errorMessage.trim().length > 0 && !submitting;
+  const [history, setHistory] = useState<ErrorSummary[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [selectedReportId, setSelectedReportId] = useState<number | null>(null);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const { enabled: autoRefresh, setEnabled: setAutoRefresh, tick, refreshNow } = useAutoRefresh(15000, true);
 
-  const payloadPreviewCount = useMemo(() => {
-    return {
-      logs: linesToArray(logs).length,
-      database_events: linesToArray(dbEvents).length,
-      source_files: linesToArray(sourceFiles).length,
-      git_changes: linesToArray(gitChanges).length,
-    };
-  }, [logs, dbEvents, sourceFiles, gitChanges]);
+  const canSubmit = useMemo(
+    () => !!project && errorMessage.trim().length > 0 && !submitting,
+    [project, errorMessage, submitting],
+  );
+
+  useEffect(() => {
+    if (!project?.id) return;
+    let cancelled = false;
+    (async () => {
+      setHistoryLoading(true);
+      setHistoryError(null);
+      try {
+        const rows = await api.getErrors(project.id);
+        if (cancelled) return;
+        setHistory(rows);
+        setLastUpdated(new Date().toISOString());
+        const urlReport = Number(searchParams.get("report"));
+        setSelectedReportId((prev) => {
+          if (Number.isFinite(urlReport) && urlReport > 0 && rows.some((r) => r.id === urlReport)) return urlReport;
+          if (prev && rows.some((r) => r.id === prev)) return prev;
+          return rows[0]?.id ?? null;
+        });
+      } catch (e) {
+        if (!cancelled) {
+          setHistoryError(e instanceof Error ? e.message : "Failed to load diagnosis history.");
+          setHistory([]);
+        }
+      } finally {
+        if (!cancelled) setHistoryLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [project?.id, historyRefreshKey, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!project?.id || !selectedReportId) return;
+    let cancelled = false;
+    (async () => {
+      setReportLoading(true);
+      setReportError(null);
+      try {
+        const full = await api.getReport(selectedReportId);
+        if (cancelled) return;
+        setReport(full);
+      } catch (e) {
+        if (!cancelled) setReportError(e instanceof Error ? e.message : "Failed to load report.");
+      } finally {
+        if (!cancelled) setReportLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [project?.id, selectedReportId, tick]);
+
+  useEffect(() => {
+    if (!selectedReportId) return;
+    const current = Number(searchParams.get("report"));
+    if (current === selectedReportId) return;
+    const next = new URLSearchParams(searchParams);
+    next.set("report", String(selectedReportId));
+    setSearchParams(next, { replace: true });
+  }, [selectedReportId, searchParams, setSearchParams]);
+
+  const activeReport = report && selectedReportId && report.id === selectedReportId ? report : null;
+
+  const prefillFromReport = (r: DiagnosisReport) => {
+    setErrorMessage(r.error_message || "");
+    setSourceFiles(toLines(r.affected_files));
+    // logs/stack/db/git aren't stored on the report schema; keep existing user input if any
+    setFormError(null);
+  };
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!project) return;
-    const msg = errorMessage.trim();
-    if (!msg) {
-      setSubmitError("Error message is required.");
+    if (!errorMessage.trim()) {
+      setFormError("Error message is required.");
       return;
     }
     setSubmitting(true);
-    setSubmitError(null);
+    setFormError(null);
     try {
       const result = await api.diagnose({
         project_id: project.id,
-        error_message: msg,
+        error_message: errorMessage.trim(),
         logs: linesToArray(logs),
         stack_trace: stackTrace.trim() || null,
         database_events: linesToArray(dbEvents),
@@ -71,177 +148,198 @@ export function DiagnosisPage({ project }: Props) {
         git_changes: linesToArray(gitChanges),
       });
       setReport(result);
+      setSelectedReportId(result.id);
+      setHistoryRefreshKey((k) => k + 1);
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : "Diagnosis request failed.");
+      setFormError(err instanceof Error ? err.message : "Diagnosis request failed.");
     } finally {
       setSubmitting(false);
     }
   };
 
-  const clear = () => {
-    setErrorMessage("");
-    setLogs("");
-    setStackTrace("");
-    setDbEvents("");
-    setSourceFiles("");
-    setGitChanges("");
-    setSubmitError(null);
-  };
+  if (!project) {
+    return <EmptyState title="No project selected" detail="Select a project to run diagnosis and view report history." />;
+  }
 
-  if (!project) return <EmptyState title="No project selected" detail="Select a project to run a diagnosis." />;
-
-  const conf = confidenceLabel(report?.confidence ?? null);
+  const conf = confidenceLabel(activeReport?.confidence ?? null);
 
   return (
     <>
-      <div className="split">
+      <div className="panel">
+        <div className="panel-header">
+          <div>
+            <h2 className="panel-title">Run Diagnosis</h2>
+            <p className="card-sub">Submit real error context to the backend diagnosis engine (LangGraph + AgentPlay-aware service). History is loaded from real report records.</p>
+          </div>
+          <span className="badge info mono">POST /api/diagnose</span>
+        </div>
+        <div className="panel-body">
+          {formError ? <ErrorState message={formError} /> : null}
+          <form className="form" onSubmit={onSubmit}>
+            <div className="form-row">
+              <div className="form-field">
+                <label htmlFor="diag-error">Error message *</label>
+                <textarea id="diag-error" className="textarea" value={errorMessage} onChange={(e) => setErrorMessage(e.target.value)} placeholder="Paste the main error message..." required />
+              </div>
+              <div className="form-field">
+                <label htmlFor="diag-stack">Stack trace (optional)</label>
+                <textarea id="diag-stack" className="textarea mono" value={stackTrace} onChange={(e) => setStackTrace(e.target.value)} placeholder="Stack trace..." />
+              </div>
+            </div>
+            <div className="form-row">
+              <div className="form-field">
+                <label htmlFor="diag-logs">Logs (one per line)</label>
+                <textarea id="diag-logs" className="textarea mono" value={logs} onChange={(e) => setLogs(e.target.value)} placeholder={"error line 1\nerror line 2"} />
+              </div>
+              <div className="form-field">
+                <label htmlFor="diag-db">Database events (one per line)</label>
+                <textarea id="diag-db" className="textarea mono" value={dbEvents} onChange={(e) => setDbEvents(e.target.value)} placeholder={"sqlite3.OperationalError: ..."} />
+              </div>
+            </div>
+            <div className="form-row">
+              <div className="form-field">
+                <label htmlFor="diag-files">Source files (one per line or comma-separated)</label>
+                <input id="diag-files" className="input mono" value={sourceFiles} onChange={(e) => setSourceFiles(e.target.value)} placeholder="app/main.py, app/routers/diagnosis.py" />
+              </div>
+              <div className="form-field">
+                <label htmlFor="diag-git">Git changes (one per line)</label>
+                <input id="diag-git" className="input mono" value={gitChanges} onChange={(e) => setGitChanges(e.target.value)} placeholder="M app/main.py" />
+              </div>
+            </div>
+            <div className="btn-row">
+              <button className="btn primary" type="submit" disabled={!canSubmit}>{submitting ? "Running diagnosis..." : "Run Diagnosis"}</button>
+              <span className="help">Project: <span className="mono">#{project.id} {project.name}</span></span>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div className="grid-2">
         <div className="panel">
           <div className="panel-header">
             <div>
-              <h2 className="panel-title">Run diagnosis</h2>
-              <p className="card-sub">Submit evidence to POST /api/diagnose for project #{project.id}</p>
+              <h2 className="panel-title">Diagnosis History</h2>
+              <p className="card-sub">Real reports for this project (click to load full report).</p>
             </div>
-            <span className="badge info mono">project #{project.id}</span>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <span className="badge">{history.length} reports</span>
+              <label className="badge" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}><input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} /> auto-refresh</label>
+              <span className="badge mono">{lastUpdated ? `updated ${new Date(lastUpdated).toLocaleTimeString()}` : "not loaded"}</span>
+              <button className="btn" onClick={refreshNow} disabled={historyLoading}>{historyLoading ? "Refreshing..." : "Refresh"}</button>
+            </div>
           </div>
           <div className="panel-body">
-            <form onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              {submitError ? <ErrorState message={submitError} /> : null}
-
-              <div className="form-field">
-                <label htmlFor="err-msg">Error message *</label>
-                <textarea
-                  id="err-msg"
-                  className="textarea"
-                  style={{ minHeight: 90 }}
-                  placeholder="e.g. sqlite3.OperationalError: no such table: users"
-                  value={errorMessage}
-                  onChange={(e) => setErrorMessage(e.target.value)}
-                  required
-                />
-                <div className="help">Required. This is sent as <span className="mono">error_message</span>.</div>
+            {historyError ? <ErrorState message={historyError} /> : null}
+            {historyLoading ? <LoadingState label="Loading diagnosis history..." /> : null}
+            {!historyLoading && !historyError && history.length === 0 ? (
+              <EmptyState title="No diagnosis reports yet" detail="Run a diagnosis to create the first real report." />
+            ) : null}
+            {!historyLoading && history.length > 0 ? (
+              <div className="list">
+                {history.map((item) => (
+                  <button
+                    key={item.id}
+                    className="list-item"
+                    onClick={() => setSelectedReportId(item.id)}
+                    style={{
+                      textAlign: "left",
+                      cursor: "pointer",
+                      width: "100%",
+                      borderColor: selectedReportId === item.id ? "rgba(124,156,255,.55)" : undefined,
+                      background: selectedReportId === item.id ? "rgba(124,156,255,.08)" : undefined,
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "flex-start" }}>
+                      <div style={{ minWidth: 0 }}>
+                        <p className="list-title" style={{ marginBottom: 4 }}>Report #{item.id}</p>
+                        <p className="list-meta" style={{ marginBottom: 6 }}>{item.likely_cause || "No likely cause"}</p>
+                        <p className="list-meta mono" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{item.error_message}</p>
+                      </div>
+                      <div style={{ display: "grid", gap: 6, justifyItems: "end" }}>
+                        <span className={confidenceLabel(item.confidence).tone}>{confidenceLabel(item.confidence).text}</span>
+                        <span className="list-meta">{fmt(item.created_at)}</span>
+                      </div>
+                    </div>
+                  </button>
+                ))}
               </div>
-
-              <div className="form-grid">
-                <div className="form-field">
-                  <label htmlFor="logs">Logs (one per line)</label>
-                  <textarea id="logs" className="textarea" placeholder="Paste relevant log lines..." value={logs} onChange={(e) => setLogs(e.target.value)} />
-                  <div className="help">{payloadPreviewCount.logs} line(s) will be sent as <span className="mono">logs[]</span>.</div>
-                </div>
-                <div className="form-field">
-                  <label htmlFor="db-events">Database events (one per line)</label>
-                  <textarea id="db-events" className="textarea" placeholder="e.g. SQLite reported no such table: users" value={dbEvents} onChange={(e) => setDbEvents(e.target.value)} />
-                  <div className="help">{payloadPreviewCount.database_events} line(s) as <span className="mono">database_events[]</span>.</div>
-                </div>
-              </div>
-
-              <div className="form-field">
-                <label htmlFor="stack">Stack trace (optional)</label>
-                <textarea id="stack" className="textarea" style={{ minHeight: 140 }} placeholder="Paste stack trace..." value={stackTrace} onChange={(e) => setStackTrace(e.target.value)} />
-              </div>
-
-              <div className="form-grid">
-                <div className="form-field">
-                  <label htmlFor="source-files">Source files (one per line or comma-separated)</label>
-                  <textarea id="source-files" className="textarea" placeholder="app/main.py&#10;app/models.py" value={sourceFiles} onChange={(e) => setSourceFiles(e.target.value)} />
-                  <div className="help">{payloadPreviewCount.source_files} item(s) as <span className="mono">source_files[]</span>.</div>
-                </div>
-                <div className="form-field">
-                  <label htmlFor="git-changes">Git changes (one per line)</label>
-                  <textarea id="git-changes" className="textarea" placeholder="M app/main.py&#10;A migrations/001.sql" value={gitChanges} onChange={(e) => setGitChanges(e.target.value)} />
-                  <div className="help">{payloadPreviewCount.git_changes} item(s) as <span className="mono">git_changes[]</span>.</div>
-                </div>
-              </div>
-
-              <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-                <button type="submit" className="btn primary" disabled={!canSubmit}>
-                  {submitting ? "Running diagnosis..." : "Run diagnosis"}
-                </button>
-                <button type="button" className="btn" onClick={clear} disabled={submitting}>Clear</button>
-                <span style={{ fontSize: 12, color: "var(--text-soft)" }}>
-                  Sends real request to backend. No fields are invented.
-                </span>
-              </div>
-            </form>
+            ) : null}
           </div>
         </div>
 
         <div className="panel">
           <div className="panel-header">
             <div>
-              <h2 className="panel-title">Diagnosis result</h2>
-              <p className="card-sub">Response from POST /api/diagnose</p>
+              <h2 className="panel-title">Diagnosis Report</h2>
+              <p className="card-sub">Full report detail from the backend (evidence, affected files, suggested action).</p>
             </div>
-            {report ? <span className={conf.tone}>{conf.text}</span> : <span className="badge">no result yet</span>}
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              {activeReport ? <span className={conf.tone}>{conf.text}</span> : <span className="badge">No report</span>}
+              {activeReport ? <button className="btn" onClick={() => prefillFromReport(activeReport)}>Prefill form</button> : null}
+            </div>
           </div>
           <div className="panel-body">
-            {submitting ? (
-              <LoadingState label="Running diagnosis..." />
-            ) : !report ? (
-              <EmptyState title="No diagnosis yet" detail="Submit an error/log on the left to generate a diagnosis report." />
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                <div className="card" style={{ boxShadow: "none", background: "rgba(255,255,255,.02)" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start", flexWrap: "wrap", marginBottom: 10 }}>
+            {reportError ? <ErrorState message={reportError} /> : null}
+            {reportLoading ? <LoadingState label="Loading report..." /> : null}
+            {!reportLoading && !activeReport ? (
+              <EmptyState title="No diagnosis report selected" detail="Select a report from history or run a new diagnosis." />
+            ) : null}
+            {!reportLoading && activeReport ? (
+              <div style={{ display: "grid", gap: 14 }}>
+                <div className="card" style={{ boxShadow: "none" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "flex-start", marginBottom: 10, flexWrap: "wrap" }}>
                     <div>
-                      <div className="stat-label">Likely cause</div>
-                      <div style={{ fontSize: 18, fontWeight: 700, lineHeight: 1.35, color: "var(--text)" }}>{report.likely_cause}</div>
+                      <div style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 4 }}>Likely cause</div>
+                      <div style={{ fontSize: 16, fontWeight: 650, lineHeight: 1.35 }}>{activeReport.likely_cause || "No likely cause returned"}</div>
                     </div>
                     <div style={{ textAlign: "right" }}>
-                      <div className="mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>Report #{report.id}</div>
-                      <div style={{ fontSize: 12, color: "var(--text-soft)", marginTop: 4 }}>{fmt(report.created_at)}</div>
+                      <div className="badge info mono">{activeReport.diagnosis_source || "unknown source"}</div>
+                      <div style={{ marginTop: 8, fontSize: 12, color: "var(--text-muted)" }}>{fmt(activeReport.created_at)}</div>
                     </div>
                   </div>
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <span className={conf.tone}>{conf.text}</span>
-                    <span className="badge info">{report.diagnosis_source}</span>
-                    <span className="badge">project #{report.project_id}</span>
+                  <div className="meta" style={{ borderTop: "1px solid rgba(255,255,255,0.06)", paddingTop: 10 }}>
+                    <span><span className="k">Report ID </span><span className="v mono">#{activeReport.id}</span></span>
+                    <span><span className="k">Project </span><span className="v mono">#{activeReport.project_id}</span></span>
                   </div>
                 </div>
 
-                <div>
-                  <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".5px" }}>Evidence</div>
-                  {report.evidence.length === 0 ? (
-                    <div className="empty" style={{ padding: 14 }}>No evidence returned.</div>
-                  ) : (
-                    <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 8 }}>
-                      {report.evidence.map((item, i) => (
-                        <li key={i} style={{ fontSize: 13, color: "var(--text)", lineHeight: 1.55 }}>{item}</li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-
-                <div className="form-grid">
+                <div className="split">
+                  <div>
+                    <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".5px" }}>Evidence</div>
+                    {activeReport.evidence.length === 0 ? <div className="empty" style={{ padding: 14 }}>No evidence items returned.</div> : (
+                      <ul className="list" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 8 }}>
+                        {activeReport.evidence.map((item, i) => <li key={i} style={{ color: "#d5def5", lineHeight: 1.5 }}>{item}</li>)}
+                      </ul>
+                    )}
+                  </div>
                   <div>
                     <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".5px" }}>Affected files</div>
-                    {report.affected_files.length === 0 ? (
-                      <div className="empty" style={{ padding: 14 }}>No affected files returned.</div>
-                    ) : (
-                      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                        {report.affected_files.map((f, i) => (
+                    {activeReport.affected_files.length === 0 ? <div className="empty" style={{ padding: 14 }}>No affected files returned.</div> : (
+                      <div className="list">
+                        {activeReport.affected_files.map((f, i) => (
                           <div key={i} className="pill" style={{ display: "inline-flex", width: "fit-content", maxWidth: "100%", overflowWrap: "anywhere" }}>{f}</div>
                         ))}
                       </div>
                     )}
                   </div>
-                  <div>
-                    <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".5px" }}>Suggested action</div>
-                    {report.suggested_action ? (
-                      <div className="card" style={{ boxShadow: "none", padding: 14, borderColor: "rgba(110,231,183,.2)", background: "rgba(110,231,183,.05)" }}>
-                        <div style={{ fontSize: 13, color: "#d8fff0", lineHeight: 1.6 }}>{report.suggested_action}</div>
-                      </div>
-                    ) : (
-                      <div className="empty" style={{ padding: 14 }}>No suggested action returned.</div>
-                    )}
-                  </div>
                 </div>
 
-                <div>
-                  <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".5px" }}>Original error</div>
-                  <pre className="pre">{report.error_message}</pre>
+                <div className="split">
+                  <div>
+                    <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".5px" }}>Suggested action</div>
+                    {activeReport.suggested_action ? (
+                      <div className="card" style={{ boxShadow: "none", padding: 14, borderColor: "rgba(110,231,183,.2)", background: "rgba(110,231,183,.05)" }}>
+                        <div style={{ fontSize: 13, color: "#d8fff0", lineHeight: 1.6 }}>{activeReport.suggested_action}</div>
+                      </div>
+                    ) : <div className="empty" style={{ padding: 14 }}>No suggested action returned.</div>}
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".5px" }}>Original error</div>
+                    <pre className="pre">{activeReport.error_message}</pre>
+                  </div>
                 </div>
               </div>
-            )}
+            ) : null}
           </div>
         </div>
       </div>

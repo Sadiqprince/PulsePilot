@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   CodingSession,
   DiagnosisReport,
   DiagnoseRequest,
@@ -81,6 +81,10 @@ export const api = {
   baseUrl: BASE_URL,
   health: () => request<{ status: string }>("/health"),
   getProjects: () => request<Project[]>("/api/projects"),
+  createProject: (payload: { name: string; description?: string | null; root_path?: string | null }) =>
+    request<Project>("/api/projects", { method: "POST", body: JSON.stringify(payload) }),
+  createRepository: (payload: { project_id: number; name: string; local_path: string; remote_url?: string | null }) =>
+    request<{ id: number; project_id: number; name: string; local_path: string; remote_url: string | null; message?: string }>("/api/repositories", { method: "POST", body: JSON.stringify(payload) }),
   getProject: (id: number) => request<Project>(`/api/projects/${id}`),
   getSessions: (projectId: number) => request<CodingSession[]>(`/api/sessions?project_id=${projectId}`),
   getErrors: (projectId: number) => request<ErrorSummary[]>(`/api/errors?project_id=${projectId}`),
@@ -104,3 +108,4 @@ export const api = {
   getReport: (reportId: number) => request<DiagnosisReport>(`/api/report/${reportId}`),
   monitor: (projectId: number) => request<MonitorResult>(`/api/monitor/${projectId}`, { method: "POST" }),
 };
+
