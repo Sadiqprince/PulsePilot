@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
+import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import type { GraphEdge, GraphNode, GraphNodeDetail, GraphResponse, Project } from "../types/api";
 
 type Props = { project: Project | null };
@@ -103,6 +104,10 @@ export function GraphPage({ project }: Props) {
   const [typeFilter, setTypeFilter] = useState<string>("all");
   const [zoom, setZoom] = useState(1);
   const [timeIndex, setTimeIndex] = useState(100);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const previousProjectId = useRef<number | null>(null);
+  const { enabled: autoRefresh, setEnabled: setAutoRefresh, tick, refreshNow } = useAutoRefresh(15000, true);
 
   useEffect(() => {
     const nodeFromUrl = searchParams.get("node");
@@ -122,18 +127,23 @@ export function GraphPage({ project }: Props) {
     if (!projectId) return;
     let cancelled = false;
     (async () => {
+      const projectChanged = previousProjectId.current !== projectId;
+      previousProjectId.current = projectId;
       setLoading(true);
       setError(null);
-      setGraph(null);
-      setSelectedNodeId(null);
-      const next = new URLSearchParams(searchParams);
-      next.delete("node");
-      setSearchParams(next, { replace: true });
-      setNodeDetail(null);
+      if (projectChanged) {
+        setGraph(null);
+        setSelectedNodeId(null);
+        const next = new URLSearchParams(searchParams);
+        next.delete("node");
+        setSearchParams(next, { replace: true });
+        setNodeDetail(null);
+      }
       try {
         const data = await api.getGraph(projectId);
         if (cancelled) return;
         setGraph(data);
+        setLastUpdated(new Date().toISOString());
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load graph.");
       } finally {
@@ -141,7 +151,7 @@ export function GraphPage({ project }: Props) {
       }
     })();
     return () => { cancelled = true; };
-  }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projectId, refreshKey, tick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!projectId || !selectedNodeId) return;
@@ -160,7 +170,7 @@ export function GraphPage({ project }: Props) {
       }
     })();
     return () => { cancelled = true; };
-  }, [projectId, selectedNodeId]);
+  }, [projectId, selectedNodeId, tick]);
 
   const timePoints = useMemo(() => {
     const vals = (graph?.nodes || [])
@@ -230,12 +240,13 @@ export function GraphPage({ project }: Props) {
   }, [graph]);
 
   if (!project) return <EmptyState title="No project selected" detail="Select a project to view its 4D knowledge graph." />;
-  if (loading) return <LoadingState label="Loading knowledge graph..." />;
-  if (error) return <ErrorState message={error} />;
+  if (loading && !graph) return <LoadingState label="Loading knowledge graph..." />;
+  if (!graph && error) return <ErrorState message={error} onRetry={() => { refreshNow(); setRefreshKey((k) => k + 1); }} />;
   if (!graph) return <EmptyState title="No graph data" detail="No graph response was returned for this project." />;
 
   return (
     <>
+      {error ? <ErrorState message={error} onRetry={() => { refreshNow(); setRefreshKey((k) => k + 1); }} /> : null}
       <div className="grid-cards" style={{ gridTemplateColumns: "repeat(4, minmax(0,1fr))" }}>
         <div className="card"><div className="stat-label">D1 · Structure</div><div className="stat-value">{filteredNodes.length}</div><div className="stat-meta">{graph.counts.nodes} total nodes in project graph</div></div>
         <div className="card"><div className="stat-label">D2 · Relations</div><div className="stat-value">{filteredEdges.length}</div><div className="stat-meta">{graph.counts.edges} total edges / {relationTypes.length} relation types</div></div>
@@ -247,9 +258,11 @@ export function GraphPage({ project }: Props) {
         <div className="panel-header">
           <div>
             <h2 className="panel-title">4D Knowledge Graph</h2>
-            <p className="card-sub">Project #{project.id} · {project.name} · structure + relations + state + time (source: {graph.graph_type})</p>
+            <p className="card-sub">Project #{project.id} · {project.name} · structure + relations + state + time (source: {graph.graph_type}){lastUpdated ? ` · Updated ${new Date(lastUpdated).toLocaleTimeString()}` : ""}</p>
           </div>
           <div className="canvas-toolbar">
+            <label className="badge" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}><input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} /> auto</label>
+            <button className="btn" onClick={() => { refreshNow(); setRefreshKey((k) => k + 1); }} disabled={loading}>{loading ? "Refreshing..." : "Refresh"}</button>
             <label style={{ fontSize: 12, color: "var(--text-muted)" }}>Filter</label>
             <select className="select" style={{ minWidth: 200 }} value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
               <option value="all">All node types</option>
