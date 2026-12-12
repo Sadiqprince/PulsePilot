@@ -263,7 +263,7 @@ def _try_llm_analysis(
                 }
 
         if gemini_key:
-            model = os.getenv("DIAGNOSIS_LLM_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+            model = os.getenv("DIAGNOSIS_LLM_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
             body = json.dumps({
                 "contents": [{"parts": [{"text": prompt}]}],
