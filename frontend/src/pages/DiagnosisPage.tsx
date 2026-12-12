@@ -42,7 +42,7 @@ export function DiagnosisPage({ project }: Props) {
   const [dbEvents, setDbEvents] = useState("");
   const [sourceFiles, setSourceFiles] = useState("");
   const [gitChanges, setGitChanges] = useState("");
-  const [engines, setEngines] = useState<{ langgraph: boolean; jev_ai: boolean; gemini: boolean; openai: boolean } | null>(null);
+  const [engines, setEngines] = useState<{ langgraph: boolean; groq: boolean; huggingface: boolean; jev_ai: boolean; gemini: boolean; openai: boolean } | null>(null);
 
   useEffect(() => {
     api.getDiagnosisEngines().then(setEngines).catch(() => null);
@@ -175,12 +175,12 @@ export function DiagnosisPage({ project }: Props) {
         <div className="panel-header">
           <div>
             <h2 className="panel-title">Run Error Diagnosis</h2>
-            <p className="card-sub">LangGraph pipeline: Memory &amp; Code Snippets → Jev AI Triage → Gemini / Heuristic Analyst.</p>
+            <p className="card-sub">LangGraph pipeline: Memory &amp; Code Snippets → Groq / HF Triage → Gemini Root-Cause Analyst.</p>
           </div>
           <div className="btn-row">
             <span className="badge ok">LangGraph Active</span>
-            <span className={`badge ${engines?.jev_ai ? "ok" : "info"}`}>
-              Jev AI: {engines?.jev_ai ? "Live" : "Local Triage"}
+            <span className={`badge ${engines?.groq ? "ok" : engines?.huggingface ? "ok" : "info"}`}>
+              Triage: {engines?.groq ? "Groq Live" : engines?.huggingface ? "HF Zero-Shot" : "Local Rule"}
             </span>
             <span className={`badge ${engines?.gemini || engines?.openai ? "ok" : "info"}`}>
               Gemini: {engines?.gemini ? "Live" : engines?.openai ? "OpenAI" : "Heuristic"}

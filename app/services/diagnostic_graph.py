@@ -39,6 +39,10 @@ def get_engine_status() -> dict:
     """Report which diagnostic engines are currently configured."""
     return {
         "langgraph": True,
+        "groq": bool(os.getenv("GROQ_API_KEY", "").strip() or os.getenv("GROQ_BACKUP_API_KEY", "").strip()),
+        "groq_model": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip() or "openai/gpt-oss-120b",
+        "huggingface": bool(os.getenv("HF_TOKEN", "").strip()),
+        "hf_model": os.getenv("HF_ZEROSHOT_MODEL", "MoritzLaurer/deberta-v3-base-zeroshot-v2.0").strip(),
         "jev_ai": bool(os.getenv("TYPESAFE_API_KEY", "").strip()),
         "jev_model": os.getenv("JEV_MODEL", "jev-latest").strip() or "jev-latest",
         "gemini": bool(os.getenv("GEMINI_API_KEY", "").strip()),
@@ -473,6 +477,100 @@ def _call_jev_systemone(state_text: str) -> dict | None:
         return None
 
 
+def _call_groq_triage(state_text: str) -> dict | None:
+    keys = [
+        k.strip()
+        for k in (os.getenv("GROQ_API_KEY", ""), os.getenv("GROQ_BACKUP_API_KEY", ""))
+        if k.strip()
+    ]
+    if not keys:
+        return None
+    model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip() or "openai/gpt-oss-120b"
+    prompt = (
+        "Classify this software error state. Return ONLY valid JSON with keys:\n"
+        '- "error_category": one of ["database","cors_network","dependency_import","type_runtime","validation_syntax","filesystem_permissions","auth","unknown"]\n'
+        '- "severity": one of ["low","medium","high","critical"]\n'
+        '- "is_regression": float 0.0-1.0 (probability recent git/file changes caused this)\n'
+        '- "needs_deep_analysis": float 0.0-1.0\n\n'
+        f"{state_text[:3000]}"
+    )
+    body = json.dumps({
+        "model": model,
+        "response_format": {"type": "json_object"},
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.1,
+        "max_tokens": 800,
+    }).encode("utf-8")
+
+    for api_key in keys:
+        req = urllib.request.Request(
+            "https://api.groq.com/openai/v1/chat/completions",
+            data=body,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+                "User-Agent": "PulsePilot/1.0",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            parsed = json.loads(raw["choices"][0]["message"]["content"])
+            return {
+                "provider": "groq",
+                "model": model,
+                "error_category": str(parsed.get("error_category", "unknown")),
+                "severity": str(parsed.get("severity", "medium")),
+                "is_regression": max(0.0, min(1.0, float(parsed.get("is_regression", 0.5)))),
+                "needs_deep_analysis": max(0.0, min(1.0, float(parsed.get("needs_deep_analysis", 0.7)))),
+            }
+        except Exception:
+            continue
+    return None
+
+
+def _call_hf_zeroshot(state_text: str) -> dict | None:
+    token = os.getenv("HF_TOKEN", "").strip()
+    if not token:
+        return None
+    model = os.getenv("HF_ZEROSHOT_MODEL", "MoritzLaurer/deberta-v3-base-zeroshot-v2.0").strip()
+    url = f"https://router.huggingface.co/hf-inference/models/{model}"
+    labels = [
+        "database", "cors_network", "dependency_import", "type_runtime",
+        "validation_syntax", "filesystem_permissions", "auth",
+    ]
+    body = json.dumps({
+        "inputs": state_text[:1500],
+        "parameters": {"candidate_labels": labels, "multi_label": False},
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "User-Agent": "PulsePilot/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            raw = json.loads(resp.read().decode("utf-8"))
+        top_label = raw[0]["label"] if isinstance(raw, list) and raw else raw.get("labels", ["unknown"])[0]
+        top_score = float(raw[0]["score"]) if isinstance(raw, list) and raw else float(raw.get("scores", [0.5])[0])
+        return {
+            "provider": "huggingface",
+            "model": model,
+            "error_category": top_label,
+            "severity": "high" if top_score >= 0.75 else "medium",
+            "is_regression": 0.5,
+            "needs_deep_analysis": 0.75,
+        }
+    except Exception:
+        return None
+
+
 def jev_triage_node(state: PulsePilotState):
     payload = state["payload"]
     error_message = payload.get("error_message", "")
@@ -480,7 +578,7 @@ def jev_triage_node(state: PulsePilotState):
     git_snippet = "\n".join(state["git_evidence"][:6])
     state_text = f"Error: {error_message}\nStack: {stack_trace}\nGit: {git_snippet}"
 
-    jev_res = _call_jev_systemone(state_text)
+    jev_res = _call_groq_triage(state_text) or _call_hf_zeroshot(state_text) or _call_jev_systemone(state_text)
     if jev_res is None:
         err_low = error_message.lower()
         cat = "unknown"
@@ -587,6 +685,8 @@ def _build_final_result(
         "database": "available" if state["database_evidence"] else "no_data",
         "git": "available" if state["git_evidence"] else "no_data",
         "agentplay": "available" if state["agentplay_evidence"] else "unavailable",
+        "groq": "available" if jev.get("provider") == "groq" else "fallback",
+        "huggingface": "available" if jev.get("provider") == "huggingface" else "fallback",
         "jev_ai": "available" if jev.get("provider") == "jev_ai" else "fallback",
         "gemini": "available" if "gemini" in analysis["diagnosis_source"] else "fallback",
     }
@@ -619,14 +719,16 @@ def gemini_analyst_node(state: PulsePilotState):
     jev = state.get("jev_triage") or {}
     llm_res = _try_llm_analysis(error_message, evidence, affected_files, {**memory, "jev_triage": jev})
     if llm_res:
-        if jev.get("provider") == "jev_ai" and "gemini" in llm_res["diagnosis_source"]:
-            llm_res["diagnosis_source"] = "langgraph_jev_gemini"
+        prov = jev.get("provider")
+        if prov in {"groq", "huggingface", "jev_ai"} and "gemini" in llm_res["diagnosis_source"]:
+            llm_res["diagnosis_source"] = f"langgraph_{prov}_gemini"
         analysis = llm_res
     else:
         analysis, extra_evidence = _heuristic_analysis(error_message, current_evidence, affected_files, memory)
         evidence.extend(extra_evidence)
-        if jev.get("provider") == "jev_ai":
-            analysis["diagnosis_source"] = "langgraph_jev_heuristic"
+        prov = jev.get("provider")
+        if prov in {"groq", "huggingface", "jev_ai"}:
+            analysis["diagnosis_source"] = f"langgraph_{prov}_heuristic"
 
     return _build_final_result(state, analysis, evidence, affected_files)
 
