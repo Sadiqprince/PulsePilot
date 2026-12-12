@@ -121,6 +121,19 @@ export const api = {
     request<{ id: number; project_id: number; file_path: string; change_type: string; summary: string | null; created_at: string }>("/api/files", { method: "POST", body: JSON.stringify(payload) }),
   getHandoff: (projectId: number) => request<HandoffSummary>(`/api/projects/${projectId}/handoff`),
   getGraph: (projectId: number) => request<GraphResponse>(`/api/graph/${projectId}`),
+  getCortexViz: (projectId: number) =>
+    request<{
+      schema: string;
+      read_only: boolean;
+      consolidation: {
+        total_nodes: number;
+        total_edges: number;
+        applied_fixes: number;
+        pending_fixes: number;
+        completed_features: number;
+        diagnosed_errors: number;
+      };
+    }>(`/api/graph/${projectId}/cortexviz`),
   getGraphTimeline: (projectId: number) => request<GraphTimelineResponse>(`/api/graph/${projectId}/timeline`),
   searchGraph: (projectId: number, q: string, nodeType?: string) => {
     const params = new URLSearchParams({ q });

@@ -55,6 +55,14 @@ export function MemoryPage({ project }: Props) {
   const [savingSession, setSavingSession] = useState(false);
 
   const [handoff, setHandoff] = useState<HandoffSummary | null>(null);
+  const [cortex, setCortex] = useState<{
+    total_nodes: number;
+    total_edges: number;
+    applied_fixes: number;
+    pending_fixes: number;
+    completed_features: number;
+    diagnosed_errors: number;
+  } | null>(null);
   const [loadingHandoff, setLoadingHandoff] = useState(false);
   const [copiedHandoff, setCopiedHandoff] = useState(false);
 
@@ -71,12 +79,13 @@ export function MemoryPage({ project }: Props) {
       if (isInitial) setLoading(true);
       setError(null);
       try {
-        const [f, s, r, feat, dec] = await Promise.all([
+        const [f, s, r, feat, dec, cv] = await Promise.all([
           api.getFixes(projectId),
           api.getSessions(projectId),
           api.getErrors(projectId),
           api.getFeatures(projectId),
           api.getDecisions(projectId),
+          api.getCortexViz(projectId).catch(() => null),
         ]);
         if (cancelled) return;
         setFixes(f);
@@ -84,6 +93,7 @@ export function MemoryPage({ project }: Props) {
         setReports(r);
         setFeatures(feat);
         setDecisions(dec);
+        setCortex(cv ? cv.consolidation : null);
         loadedProjectRef.current = projectId;
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "Failed to load project memory.");
@@ -292,6 +302,28 @@ export function MemoryPage({ project }: Props) {
           </div>
         ) : null}
       </div>
+
+      {cortex ? (
+        <div className="panel" style={{ marginBottom: 16 }}>
+          <div className="panel-header">
+            <div>
+              <h2 className="panel-title">CortexViz Consolidation</h2>
+              <p className="card-sub">Read-only memory consolidation summary across all 4D layers.</p>
+            </div>
+            <span className="badge info">cortexviz/v1 · read-only</span>
+          </div>
+          <div className="panel-body">
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+              <span className="badge">{cortex.total_nodes} nodes</span>
+              <span className="badge">{cortex.total_edges} edges</span>
+              <span className="badge ok">{cortex.completed_features} completed features</span>
+              <span className="badge ok">{cortex.applied_fixes} applied fixes</span>
+              <span className="badge warn">{cortex.pending_fixes} pending fixes</span>
+              <span className="badge">{cortex.diagnosed_errors} diagnosed errors</span>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {/* Features & Decisions Row */}
       <div className="split" style={{ marginBottom: 16 }}>

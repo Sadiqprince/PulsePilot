@@ -197,13 +197,16 @@ def monitor_project(project_id: int, db):
 
     return {
         "project_id": project_id,
-        "log_file": str(log_files[0]) if log_files else str(root / "logs" / "app.log"),
+        "log_file": str(log_files[0]) if log_files else None,
         "log_lines_read": len(lines),
         "database_file": str(db_files[0]) if db_files else None,
         "database_tables": tables,
         "git_available": git_available,
         "git_changes": git_changes,
         "diagnosis_report_id": report_id,
-        "message": ("New diagnosis saved from log errors." if report_id
-                    else "Monitoring scan completed; no ERROR entries found in the log.")
+        "message": (
+            "New diagnosis saved from log errors." if report_id
+            else ("Monitoring scan completed; no ERROR entries found in the log." if log_files
+                  else "Monitoring scan completed; no .log files found in project.")
+        ),
     }

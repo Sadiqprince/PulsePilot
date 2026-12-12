@@ -1,5 +1,8 @@
 import json
+import re
 import subprocess
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -14,7 +17,7 @@ router = APIRouter(prefix="/api", tags=["multi-repository and AgentPlay"])
 class RepositoryCreate(BaseModel):
     project_id: int
     name: str = Field(min_length=1, max_length=150)
-    local_path: str = Field(min_length=1, max_length=1000)
+    local_path: str = Field(default="", max_length=1000)
     remote_url: str | None = None
 
 class AgentPlayImport(BaseModel):
@@ -36,9 +39,77 @@ def _git(repo_path: str, *args: str) -> str:
         raise HTTPException(status_code=422, detail=result.stderr.strip() or "Git command failed")
     return result.stdout.rstrip("\r\n")
 
+def _parse_github_slug(url: str | None) -> str | None:
+    if not url:
+        return None
+    m = re.search(r"github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$", url.strip())
+    return m.group(1) if m else None
+
+
+def _scan_github_remote(db: Session, repo: Repository, slug: str):
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "PulsePilot/1.0"}
+    try:
+        meta_req = urllib.request.Request(f"https://api.github.com/repos/{slug}", headers=headers)
+        with urllib.request.urlopen(meta_req, timeout=10) as resp:
+            meta = json.loads(resp.read().decode("utf-8"))
+        branch = meta.get("default_branch") or "main"
+
+        commits_req = urllib.request.Request(
+            f"https://api.github.com/repos/{slug}/commits?sha={branch}&per_page=5",
+            headers=headers,
+        )
+        with urllib.request.urlopen(commits_req, timeout=10) as resp:
+            raw_commits = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"GitHub API error ({exc.code}) for {slug}")
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Failed to scan GitHub repo {slug}: {exc}")
+
+    commits = []
+    for c in raw_commits[:5]:
+        sha = c.get("sha") or ""
+        commit_info = c.get("commit") or {}
+        author_info = commit_info.get("author") or {}
+        subject = (commit_info.get("message") or "").splitlines()[0]
+        commits.append({
+            "hash": sha,
+            "short_hash": sha[:7],
+            "author": author_info.get("name") or "unknown",
+            "timestamp": author_info.get("date") or "",
+            "subject": subject,
+        })
+
+    head = commits[0]["hash"] if commits else ""
+    subject = commits[0]["subject"] if commits else f"Remote GitHub scan ({slug})"
+    remote = repo.remote_url or f"https://github.com/{slug}.git"
+    if not repo.remote_url:
+        repo.remote_url = remote
+
+    scan = GitScan(
+        repository_id=repo.id, branch=branch, head_commit=head, commit_subject=subject,
+        changed_count=0, staged_count=0, untracked_count=0,
+        status_json="[]", commits_json=json.dumps(commits)
+    )
+    db.add(scan)
+    db.commit()
+    db.refresh(scan)
+    return {
+        "repository_id": repo.id, "repository": repo.name, "local_path": repo.local_path,
+        "remote_url": remote, "branch": branch, "head_commit": head,
+        "commit_subject": subject, "changed_count": 0,
+        "staged_count": 0, "untracked_count": 0,
+        "working_tree": [], "recent_commits": commits, "scan_id": scan.id,
+        "scan_mode": "github_remote",
+    }
+
+
 def _scan_repository(db: Session, repo: Repository):
-    path = Path(repo.local_path).expanduser()
-    if not path.exists() or not path.is_dir():
+    raw_local = (repo.local_path or "").strip()
+    path = Path(raw_local).expanduser() if raw_local else None
+    if path is None or not path.exists() or not path.is_dir():
+        slug = _parse_github_slug(repo.remote_url) or _parse_github_slug(raw_local)
+        if slug:
+            return _scan_github_remote(db, repo, slug)
         raise HTTPException(status_code=400, detail=f"Repository path does not exist: {repo.local_path}")
     if _git(str(path), "rev-parse", "--is-inside-work-tree").lower() != "true":
         raise HTTPException(status_code=400, detail=f"Not a Git working tree: {repo.local_path}")
