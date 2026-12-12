@@ -127,6 +127,8 @@ export const api = {
     request<GraphNodeDetail>(`/api/graph/${projectId}/nodes/${encodeURIComponent(nodeId)}`),
   diagnose: (payload: DiagnoseRequest) =>
     request<DiagnosisReport>("/api/diagnose", { method: "POST", body: JSON.stringify(payload) }),
+  getDiagnosisEngines: () =>
+    request<{ langgraph: boolean; jev_ai: boolean; jev_model: string; gemini: boolean; openai: boolean; llm_model: string | null }>("/api/diagnose/engines"),
   getReport: (reportId: number) => request<DiagnosisReport>(`/api/report/${reportId}`),
   monitor: (projectId: number) => request<MonitorResult>(`/api/monitor/${projectId}`, { method: "POST" }),
 };

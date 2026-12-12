@@ -29,7 +29,20 @@ class PulsePilotState(TypedDict):
     database_evidence: list[str]
     git_evidence: list[str]
     agentplay_evidence: list[str]
+    jev_triage: dict
     result: dict
+
+
+def get_engine_status() -> dict:
+    """Report which diagnostic engines are currently configured."""
+    return {
+        "langgraph": True,
+        "jev_ai": bool(os.getenv("TYPESAFE_API_KEY", "").strip()),
+        "jev_model": os.getenv("JEV_MODEL", "jev-latest").strip() or "jev-latest",
+        "gemini": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+        "openai": bool(os.getenv("OPENAI_API_KEY", "").strip()),
+        "llm_model": os.getenv("DIAGNOSIS_LLM_MODEL", "").strip() or None,
+    }
 
 
 def _extract_files(*chunks: str) -> list[str]:
@@ -355,11 +368,118 @@ def _heuristic_analysis(
     }, extra_evidence
 
 
-# 6. Analyse Evidence (LLM with memory-aware heuristic fallback)
-def analyse_evidence(state: PulsePilotState):
+# 6. Jev AI "System One" Triage Node (TypeSafe AI)
+def _call_jev_systemone(state_text: str) -> dict | None:
+    api_key = os.getenv("TYPESAFE_API_KEY", "").strip()
+    if not api_key:
+        return None
+    model = os.getenv("JEV_MODEL", "jev-latest").strip() or "jev-latest"
+    body = json.dumps({
+        "model": model,
+        "state": state_text[:4000],
+        "questions": {
+            "error_category": {
+                "type": "choice",
+                "instructions": "Classify the primary category of this software error.",
+                "criteria": {
+                    "database": "SQL, SQLite, Postgres, missing table, lock, or connection errors",
+                    "cors_network": "CORS preflight, fetch blocked, HTTP 5xx/timeout, or network errors",
+                    "dependency_import": "Missing module, package, or broken import path",
+                    "type_runtime": "TypeError, AttributeError, KeyError, null/undefined runtime crash",
+                    "validation_syntax": "Pydantic ValidationError, 422, JSON parse, or SyntaxError",
+                    "filesystem_permissions": "Missing file, ENOENT, EPERM, EACCES, or port lock",
+                    "auth": "401/403 authentication or authorization failure",
+                    "unknown": "Does not clearly fit the above categories",
+                },
+            },
+            "severity": {
+                "type": "score",
+                "instructions": "Rate the operational severity of this failure.",
+                "levels": ["low", "medium", "high", "critical"],
+            },
+            "is_regression": {
+                "type": "noul",
+                "instructions": "Is this error likely caused by recent file edits or git changes?",
+            },
+            "needs_deep_analysis": {
+                "type": "noul",
+                "instructions": "Does this error require deep LLM code reasoning beyond a trivial rule?",
+            },
+        },
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        "https://api.typesafe.ai/v1/systemone",
+        data=body,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            raw = json.loads(resp.read().decode("utf-8"))
+        return {
+            "provider": "jev_ai",
+            "model": model,
+            "error_category": raw.get("error_category", {}).get("choice", "unknown"),
+            "severity": raw.get("severity", {}).get("score", "medium"),
+            "is_regression": float(raw.get("is_regression", {}).get("noul", 0.5)),
+            "needs_deep_analysis": float(raw.get("needs_deep_analysis", {}).get("noul", 0.7)),
+        }
+    except Exception:
+        return None
+
+
+def jev_triage_node(state: PulsePilotState):
+    payload = state["payload"]
+    error_message = payload.get("error_message", "")
+    stack_trace = str(payload.get("stack_trace", ""))
+    git_snippet = "\n".join(state["git_evidence"][:6])
+    state_text = f"Error: {error_message}\nStack: {stack_trace}\nGit: {git_snippet}"
+
+    jev_res = _call_jev_systemone(state_text)
+    if jev_res is None:
+        err_low = error_message.lower()
+        cat = "unknown"
+        if any(w in err_low for w in ["no such table", "sqlite", "postgres", "sql", "database"]):
+            cat = "database"
+        elif any(w in err_low for w in ["cors", "access-control-allow-origin", "fetch"]):
+            cat = "cors_network"
+        elif any(w in err_low for w in ["import", "module not found", "no module named"]):
+            cat = "dependency_import"
+        elif any(w in err_low for w in ["typeerror", "attributeerror", "keyerror", "undefined"]):
+            cat = "type_runtime"
+        elif any(w in err_low for w in ["validationerror", "422", "syntaxerror", "jsondecodeerror"]):
+            cat = "validation_syntax"
+        elif any(w in err_low for w in ["enoent", "eperm", "filenotfounderror", "permission"]):
+            cat = "filesystem_permissions"
+        elif any(w in err_low for w in ["401", "403", "unauthorized", "forbidden"]):
+            cat = "auth"
+        jev_res = {
+            "provider": "local_triage",
+            "model": "rule_triage",
+            "error_category": cat,
+            "severity": "high" if cat in {"database", "auth"} else "medium",
+            "is_regression": 0.7 if state["git_evidence"] else 0.3,
+            "needs_deep_analysis": 0.8 if cat == "unknown" else 0.6,
+        }
+    return {"jev_triage": jev_res}
+
+
+def _route_after_jev(state: PulsePilotState) -> str:
+    has_llm = bool(os.getenv("GEMINI_API_KEY", "").strip() or os.getenv("OPENAI_API_KEY", "").strip())
+    if has_llm:
+        return "gemini_analyst"
+    return "heuristic_analyst"
+
+
+def _prepare_evidence_and_files(state: PulsePilotState) -> tuple[list[str], list[str], list[str], dict, str]:
     payload = state["payload"]
     memory = state.get("memory_context") or {}
     error_message = payload.get("error_message", "")
+    jev = state.get("jev_triage") or {}
 
     current_evidence = (
         state["log_evidence"]
@@ -368,6 +488,11 @@ def analyse_evidence(state: PulsePilotState):
         + state["agentplay_evidence"]
     )
     evidence = list(current_evidence)
+    if jev:
+        evidence.append(
+            f"Jev Triage ({jev.get('provider', 'triage')}): category={jev.get('error_category')}, "
+            f"severity={jev.get('severity')}, regression_prob={round(float(jev.get('is_regression', 0.0)), 2)}"
+        )
     for past in memory.get("prior_diagnoses", [])[:3]:
         evidence.append(f"Prior diagnosis in memory: {past}")
 
@@ -390,12 +515,23 @@ def analyse_evidence(state: PulsePilotState):
     if memory.get("git_diff"):
         evidence.append("Working-tree git diff:\n" + str(memory["git_diff"])[:1200])
 
-    llm_res = _try_llm_analysis(error_message, evidence, affected_files, memory)
+    return current_evidence, evidence, affected_files, memory, error_message
+
+
+# 7a. Gemini / LLM Deep Analyst Node
+def gemini_analyst_node(state: PulsePilotState):
+    current_evidence, evidence, affected_files, memory, error_message = _prepare_evidence_and_files(state)
+    jev = state.get("jev_triage") or {}
+    llm_res = _try_llm_analysis(error_message, evidence, affected_files, {**memory, "jev_triage": jev})
     if llm_res:
+        if jev.get("provider") == "jev_ai" and "gemini" in llm_res["diagnosis_source"]:
+            llm_res["diagnosis_source"] = "langgraph_jev_gemini"
         analysis = llm_res
     else:
         analysis, extra_evidence = _heuristic_analysis(error_message, current_evidence, affected_files, memory)
         evidence.extend(extra_evidence)
+        if jev.get("provider") == "jev_ai":
+            analysis["diagnosis_source"] = "langgraph_jev_heuristic"
 
     return {
         "result": {
@@ -409,22 +545,54 @@ def analyse_evidence(state: PulsePilotState):
     }
 
 
-# 7. Build LangGraph
+# 7b. Memory-Aware Heuristic Analyst Node
+def heuristic_analyst_node(state: PulsePilotState):
+    current_evidence, evidence, affected_files, memory, error_message = _prepare_evidence_and_files(state)
+    jev = state.get("jev_triage") or {}
+    analysis, extra_evidence = _heuristic_analysis(error_message, current_evidence, affected_files, memory)
+    evidence.extend(extra_evidence)
+    if jev.get("provider") == "jev_ai":
+        analysis["diagnosis_source"] = "langgraph_jev_heuristic"
+
+    return {
+        "result": {
+            "likely_cause": analysis["likely_cause"],
+            "confidence": analysis["confidence"],
+            "evidence": evidence,
+            "affected_files": affected_files,
+            "suggested_action": analysis["suggested_action"],
+            "diagnosis_source": analysis["diagnosis_source"],
+        }
+    }
+
+
+# 8. Build LangGraph with Jev -> Gemini/Heuristic Conditional Routing
 builder = StateGraph(PulsePilotState)
 builder.add_node("memory_retriever", memory_retriever)
 builder.add_node("log_reader", log_reader)
 builder.add_node("database_checker", database_checker)
 builder.add_node("git_inspector", git_inspector)
 builder.add_node("agentplay_reader", agentplay_reader)
-builder.add_node("analyse_evidence", analyse_evidence)
+builder.add_node("jev_triage", jev_triage_node)
+builder.add_node("gemini_analyst", gemini_analyst_node)
+builder.add_node("heuristic_analyst", heuristic_analyst_node)
 
 builder.add_edge(START, "memory_retriever")
 builder.add_edge("memory_retriever", "log_reader")
 builder.add_edge("log_reader", "database_checker")
 builder.add_edge("database_checker", "git_inspector")
 builder.add_edge("git_inspector", "agentplay_reader")
-builder.add_edge("agentplay_reader", "analyse_evidence")
-builder.add_edge("analyse_evidence", END)
+builder.add_edge("agentplay_reader", "jev_triage")
+builder.add_conditional_edges(
+    "jev_triage",
+    _route_after_jev,
+    {
+        "gemini_analyst": "gemini_analyst",
+        "heuristic_analyst": "heuristic_analyst",
+    },
+)
+builder.add_edge("gemini_analyst", END)
+builder.add_edge("heuristic_analyst", END)
 
 diagnostic_graph = builder.compile()
 
@@ -437,6 +605,7 @@ def run_graph(payload: dict, memory_context: dict | None = None) -> dict:
         "database_evidence": [],
         "git_evidence": [],
         "agentplay_evidence": [],
+        "jev_triage": {},
         "result": {},
     }
 

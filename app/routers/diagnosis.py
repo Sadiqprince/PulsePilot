@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import DiagnosticReport, FixRecord, Project
 from app.schemas import DiagnoseRequest, ReportOut
+from app.services.diagnostic_graph import get_engine_status
 from app.services.diagnostic_service import run_diagnosis
 
 router = APIRouter(prefix="/api", tags=["diagnosis"])
@@ -45,6 +46,10 @@ def diagnose(payload: DiagnoseRequest, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(item)
     return to_dict(item)
+
+@router.get("/diagnose/engines")
+def diagnosis_engines():
+    return get_engine_status()
 
 @router.get("/report/{report_id}", response_model=ReportOut)
 def get_report(report_id: int, db: Session = Depends(get_db)):

@@ -42,6 +42,11 @@ export function DiagnosisPage({ project }: Props) {
   const [dbEvents, setDbEvents] = useState("");
   const [sourceFiles, setSourceFiles] = useState("");
   const [gitChanges, setGitChanges] = useState("");
+  const [engines, setEngines] = useState<{ langgraph: boolean; jev_ai: boolean; gemini: boolean; openai: boolean } | null>(null);
+
+  useEffect(() => {
+    api.getDiagnosisEngines().then(setEngines).catch(() => null);
+  }, []);
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -170,9 +175,17 @@ export function DiagnosisPage({ project }: Props) {
         <div className="panel-header">
           <div>
             <h2 className="panel-title">Run Error Diagnosis</h2>
-            <p className="card-sub">Submit error context (logs, database events, git changes) to analyze root cause and save a diagnostic report.</p>
+            <p className="card-sub">LangGraph pipeline: Memory &amp; Code Snippets → Jev AI Triage → Gemini / Heuristic Analyst.</p>
           </div>
-          <span className="badge info">Diagnostic Engine</span>
+          <div className="btn-row">
+            <span className="badge ok">LangGraph Active</span>
+            <span className={`badge ${engines?.jev_ai ? "ok" : "info"}`}>
+              Jev AI: {engines?.jev_ai ? "Live" : "Local Triage"}
+            </span>
+            <span className={`badge ${engines?.gemini || engines?.openai ? "ok" : "info"}`}>
+              Gemini: {engines?.gemini ? "Live" : engines?.openai ? "OpenAI" : "Heuristic"}
+            </span>
+          </div>
         </div>
         <div className="panel-body">
           {formError ? <ErrorState message={formError} /> : null}

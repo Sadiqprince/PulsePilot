@@ -117,6 +117,11 @@ class PulsePilotAPITests(unittest.TestCase):
         self.assertIn("CORS", body2["likely_cause"])
         self.assertGreaterEqual(body2["confidence"], 0.8)
         self.assertIn("app/main.py", body2["affected_files"])
+        self.assertTrue(any("Jev Triage" in ev for ev in body2["evidence"]))
+
+        engines = self.client.get("/api/diagnose/engines")
+        self.assertEqual(engines.status_code, 200)
+        self.assertTrue(engines.json()["langgraph"])
 
         # Verify suggested fixes were auto-created and can be marked applied
         fixes = self.client.get(f"/api/fixes?project_id={project_id}")
