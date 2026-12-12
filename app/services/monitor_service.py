@@ -30,21 +30,23 @@ def _git_evidence(root: Path) -> tuple[bool, list[str]]:
 
 
 def _discover_log_files(root: Path) -> list[Path]:
+    seen: set[Path] = set()
     candidates: list[Path] = []
-    for pattern in ("logs/*.log", "*.log"):
+    for pattern in ("logs/*.log*", "*.log*"):
         for p in root.glob(pattern):
             try:
                 resolved = p.resolve()
                 resolved.relative_to(root)
-                if resolved.is_file():
+                if resolved.is_file() and not resolved.name.endswith(".gz") and resolved not in seen:
+                    seen.add(resolved)
                     candidates.append(resolved)
             except (ValueError, OSError):
                 continue
     candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    return candidates[:5]
+    return candidates[:10]
 
 
-def _tail_lines(path: Path, max_bytes: int = 65536, max_lines: int = 300) -> list[str]:
+def _tail_lines(path: Path, max_bytes: int = 262144, max_lines: int = 1500) -> list[str]:
     try:
         size = path.stat().st_size
         with path.open("rb") as fh:
@@ -54,6 +56,26 @@ def _tail_lines(path: Path, max_bytes: int = 65536, max_lines: int = 300) -> lis
         return raw.splitlines()[-max_lines:]
     except OSError:
         return []
+
+
+def extract_distinct_error_messages(lines: list[str], limit: int = 5) -> tuple[list[str], list[str]]:
+    """Return (all_error_lines, up_to_limit_distinct_error_messages_newest_first)."""
+    error_lines = [
+        line for line in lines
+        if any(tok in line for tok in ("ERROR", "Traceback", "OperationalError", "Exception", "CRITICAL"))
+    ]
+    distinct: list[str] = []
+    seen: set[str] = set()
+    for line in reversed(error_lines):
+        msg = line.strip()
+        if not msg or msg in seen:
+            continue
+        if any(tok in msg for tok in ("OperationalError", "ERROR", "CRITICAL", "Exception")) or not distinct:
+            seen.add(msg)
+            distinct.append(msg)
+            if len(distinct) >= limit:
+                break
+    return error_lines, distinct
 
 
 def _discover_sqlite_dbs(root: Path) -> list[Path]:
@@ -86,18 +108,7 @@ def monitor_project(project_id: int, db):
     for lf in log_files:
         lines.extend(_tail_lines(lf))
 
-    error_lines = [
-        line for line in lines
-        if any(tok in line for tok in ("ERROR", "Traceback", "OperationalError", "Exception", "CRITICAL"))
-    ]
-    error_message = next(
-        (line for line in reversed(lines) if "OperationalError" in line or "ERROR" in line or "CRITICAL" in line),
-        ""
-    )
-    if not error_message and error_lines:
-        error_message = error_lines[-1]
-    if not error_message:
-        error_message = "No error detected in the latest log entries."
+    error_lines, distinct_errors = extract_distinct_error_messages(lines, limit=5)
 
     db_files = _discover_sqlite_dbs(root)
     tables = []
@@ -118,8 +129,8 @@ def monitor_project(project_id: int, db):
 
     git_available, git_changes = _git_evidence(root)
 
-    report_id = None
-    if error_lines:
+    report_ids: list[int] = []
+    for error_message in distinct_errors:
         payload = DiagnoseRequest(
             project_id=project_id,
             error_message=error_message,
@@ -170,9 +181,10 @@ def monitor_project(project_id: int, db):
                     status="suggested",
                 ))
                 db.commit()
-            report_id = report.id
+            report_ids.append(report.id)
         else:
-            report_id = existing_report.id
+            report_ids.append(existing_report.id)
+    report_id = report_ids[0] if report_ids else None
 
     # Save currently visible working-tree changes as file-change events.
     for item in git_changes:

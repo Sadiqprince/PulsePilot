@@ -297,7 +297,11 @@ class PulsePilotAPITests(unittest.TestCase):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
             zf.writestr("src/app.py", "print('hello')\n")
-            zf.writestr("logs/app.log", "ERROR 2026-12-12 sqlite3.OperationalError: database is locked\n")
+            zf.writestr(
+                "logs/app.log",
+                "ERROR 2026-12-10 Access to fetch blocked by CORS policy\n"
+                "ERROR 2026-12-12 sqlite3.OperationalError: database is locked\n",
+            )
         buf.seek(0)
 
         up = self.client.post(
@@ -309,6 +313,7 @@ class PulsePilotAPITests(unittest.TestCase):
         self.assertGreaterEqual(body["indexed_files"], 1)
         self.assertEqual(body["log_files_found"], 1)
         self.assertIsNotNone(body["diagnosis_report_id"])
+        self.assertEqual(len(body["diagnosis_report_ids"]), 2)
 
         up_files = self.client.post(
             f"/api/projects/{project_id}/upload-files",

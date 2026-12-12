@@ -55,7 +55,7 @@ def _scan_github_remote(db: Session, repo: Repository, slug: str):
         branch = meta.get("default_branch") or "main"
 
         commits_req = urllib.request.Request(
-            f"https://api.github.com/repos/{slug}/commits?sha={branch}&per_page=5",
+            f"https://api.github.com/repos/{slug}/commits?sha={branch}&per_page=30",
             headers=headers,
         )
         with urllib.request.urlopen(commits_req, timeout=10) as resp:
@@ -66,7 +66,7 @@ def _scan_github_remote(db: Session, repo: Repository, slug: str):
         raise HTTPException(status_code=502, detail=f"Failed to scan GitHub repo {slug}: {exc}")
 
     commits = []
-    for c in raw_commits[:5]:
+    for c in raw_commits[:30]:
         sha = c.get("sha") or ""
         commit_info = c.get("commit") or {}
         author_info = commit_info.get("author") or {}
@@ -128,7 +128,7 @@ def _scan_repository(db: Session, repo: Repository):
                    for line in status_text.splitlines() if line.strip()]
     # Store structured commit metadata for graph nodes and timeline display.
     commit_text = _git(
-        str(path), "log", "-5",
+        str(path), "log", "-30",
         "--pretty=format:%H%x09%h%x09%an%x09%aI%x09%s"
     )
     commits = []

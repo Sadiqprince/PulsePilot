@@ -12,7 +12,13 @@ from app.database import get_db
 from app.models import DiagnosticReport, FileChange, FixRecord, Project
 from app.schemas import DiagnoseRequest, ProjectPathUpdate
 from app.services.diagnostic_service import run_diagnosis
-from app.services.monitor_service import _discover_log_files, _discover_sqlite_dbs, _tail_lines, monitor_project
+from app.services.monitor_service import (
+    _discover_log_files,
+    _discover_sqlite_dbs,
+    _tail_lines,
+    extract_distinct_error_messages,
+    monitor_project,
+)
 
 router = APIRouter(prefix="/api", tags=["automatic project monitoring"])
 
@@ -67,16 +73,7 @@ def _inspect_uploaded_dir(project_id: int, root: Path, db: Session) -> dict:
     for lf in log_files:
         lines.extend(_tail_lines(lf))
 
-    error_lines = [
-        line for line in lines
-        if any(tok in line for tok in ("ERROR", "Traceback", "OperationalError", "Exception", "CRITICAL"))
-    ]
-    error_message = next(
-        (line for line in reversed(lines) if "OperationalError" in line or "ERROR" in line or "CRITICAL" in line),
-        "",
-    )
-    if not error_message and error_lines:
-        error_message = error_lines[-1]
+    error_lines, distinct_errors = extract_distinct_error_messages(lines, limit=5)
 
     db_files = _discover_sqlite_dbs(root)
     tables: list[str] = []
@@ -93,8 +90,8 @@ def _inspect_uploaded_dir(project_id: int, root: Path, db: Session) -> dict:
         except sqlite3.Error as exc:
             db_events.append(f"SQLite inspection error ({db_file.name}): {exc}")
 
-    report_id = None
-    if error_lines and error_message:
+    report_ids: list[int] = []
+    for error_message in distinct_errors:
         payload = DiagnoseRequest(
             project_id=project_id,
             error_message=error_message,
@@ -122,7 +119,7 @@ def _inspect_uploaded_dir(project_id: int, root: Path, db: Session) -> dict:
         )
         db.add(report)
         db.flush()
-        report_id = report.id
+        report_ids.append(report.id)
         if result.suggested_action:
             db.add(FixRecord(
                 project_id=project_id,
@@ -130,6 +127,7 @@ def _inspect_uploaded_dir(project_id: int, root: Path, db: Session) -> dict:
                 description=result.suggested_action,
                 status="suggested",
             ))
+    report_id = report_ids[0] if report_ids else None
 
     db.commit()
     return {
@@ -139,9 +137,10 @@ def _inspect_uploaded_dir(project_id: int, root: Path, db: Session) -> dict:
         "log_lines_read": len(lines),
         "database_tables": tables,
         "diagnosis_report_id": report_id,
+        "diagnosis_report_ids": report_ids,
         "message": (
-            f"Indexed {indexed_files} file(s) and created diagnosis report #{report_id} from log errors."
-            if report_id
+            f"Indexed {indexed_files} file(s) and created {len(report_ids)} diagnosis report(s) from log errors."
+            if report_ids
             else f"Indexed {indexed_files} file(s) ({len(log_files)} log file(s), {len(tables)} DB table(s))."
         ),
     }
