@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
+import { extractFolderFiles, uploadAttachedProjectSource } from "../utils/projectUpload";
 import { useAutoRefresh } from "../hooks/useAutoRefresh";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
@@ -137,6 +138,9 @@ export function DashboardPage({
 
   const archiveInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const [pendingArchive, setPendingArchive] = useState<File | null>(null);
+  const [pendingFolderFiles, setPendingFolderFiles] = useState<Array<{ path: string; content: string }>>([]);
+  const [pendingLabel, setPendingLabel] = useState<string | null>(null);
 
   const handleArchiveUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -159,24 +163,11 @@ export function DashboardPage({
   const handleFolderUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = e.target.files;
     if (!projectId || !fileList || fileList.length === 0) return;
-    const skipDirs = new Set(["node_modules", ".git", ".venv", "venv", "__pycache__", "dist", "build", ".next"]);
-    const allowedExts = new Set([".py", ".ts", ".tsx", ".js", ".jsx", ".json", ".sql", ".md", ".log", ".txt", ".yml", ".yaml"]);
-    const selected: Array<{ path: string; content: string }> = [];
     setMonitoring(true);
     setMonitorMsg(null);
     setError(null);
     try {
-      for (const file of Array.from(fileList)) {
-        if (selected.length >= 120) break;
-        const rel = (file.webkitRelativePath || file.name).replace(/\\/g, "/");
-        const parts = rel.split("/");
-        if (parts.some((p) => skipDirs.has(p))) continue;
-        const dotIdx = rel.lastIndexOf(".");
-        const ext = dotIdx >= 0 ? rel.slice(dotIdx).toLowerCase() : "";
-        if (!allowedExts.has(ext) || file.size > 200_000) continue;
-        const content = await file.text();
-        selected.push({ path: rel, content });
-      }
+      const selected = await extractFolderFiles(fileList);
       e.target.value = "";
       if (selected.length === 0) {
         setMonitorMsg("No supported code or log files found in selected folder.");
@@ -262,6 +253,11 @@ export function DashboardPage({
           description: newDescription.trim() || null,
           root_path: newRootPath.trim() || null,
         });
+        const up = await uploadAttachedProjectSource(created.id, pendingArchive, pendingFolderFiles);
+        if (up) setMonitorMsg(up.message);
+        setPendingArchive(null);
+        setPendingFolderFiles([]);
+        setPendingLabel(null);
         onProjectCreated(created);
       } catch (err) {
         setCreateError(err instanceof Error ? err.message : "Failed to create project.");
@@ -292,6 +288,48 @@ export function DashboardPage({
             <div className="form-field">
               <label htmlFor="first-project-root">Local Folder Path (optional)</label>
               <input id="first-project-root" className="input mono" value={newRootPath} onChange={(e) => setNewRootPath(e.target.value)} placeholder="C:\path\to\project" />
+            </div>
+            <div className="form-field">
+              <label>Attach Project Zip or Folder (optional)</label>
+              <div className="btn-row">
+                <input
+                  type="file"
+                  accept=".zip,.log,.txt,.db,.sqlite,.sqlite3,.json"
+                  style={{ display: "none" }}
+                  id="first-attach-zip"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] || null;
+                    e.target.value = "";
+                    setPendingArchive(f);
+                    setPendingFolderFiles([]);
+                    setPendingLabel(f ? f.name : null);
+                  }}
+                />
+                <button type="button" className="btn" onClick={() => document.getElementById("first-attach-zip")?.click()}>
+                  Attach Zip / File
+                </button>
+                <input
+                  type="file"
+                  multiple
+                  {...({ webkitdirectory: "" } as Record<string, string>)}
+                  style={{ display: "none" }}
+                  id="first-attach-folder"
+                  onChange={(e) => {
+                    const list = e.target.files;
+                    if (!list || list.length === 0) return;
+                    void extractFolderFiles(list).then((files) => {
+                      setPendingFolderFiles(files);
+                      setPendingArchive(null);
+                      setPendingLabel(`${files.length} file(s) ready from folder`);
+                    });
+                    e.target.value = "";
+                  }}
+                />
+                <button type="button" className="btn" onClick={() => document.getElementById("first-attach-folder")?.click()}>
+                  Attach Folder
+                </button>
+                {pendingLabel ? <span className="badge info">{pendingLabel}</span> : null}
+              </div>
             </div>
             <div className="btn-row">
               <button className="btn primary" type="submit" disabled={creatingProject}>

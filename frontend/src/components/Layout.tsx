@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { api } from "../api/client";
+import { extractFolderFiles, uploadAttachedProjectSource } from "../utils/projectUpload";
 import type { Project } from "../types/api";
 
 type Props = {
@@ -50,6 +51,9 @@ export function Layout({ projects, selectedProjectId, onSelectProject, onProject
   const [newRoot, setNewRoot] = useState("");
   const [creating, setCreating] = useState(false);
   const [createErr, setCreateErr] = useState<string | null>(null);
+  const [modalArchive, setModalArchive] = useState<File | null>(null);
+  const [modalFolderFiles, setModalFolderFiles] = useState<Array<{ path: string; content: string }>>([]);
+  const [modalAttachLabel, setModalAttachLabel] = useState<string | null>(null);
 
   const [editName, setEditName] = useState("");
   const [editDesc, setEditDesc] = useState("");
@@ -120,10 +124,14 @@ export function Layout({ projects, selectedProjectId, onSelectProject, onProject
         description: newDesc.trim() || undefined,
         root_path: newRoot.trim() || undefined,
       });
+      await uploadAttachedProjectSource(created.id, modalArchive, modalFolderFiles);
       onProjectCreated(created);
       setNewName("");
       setNewDesc("");
       setNewRoot("");
+      setModalArchive(null);
+      setModalFolderFiles([]);
+      setModalAttachLabel(null);
       setShowNewProject(false);
     } catch (err) {
       setCreateErr(err instanceof Error ? err.message : "Failed to create project.");
@@ -243,6 +251,48 @@ export function Layout({ projects, selectedProjectId, onSelectProject, onProject
                 <div className="form-field">
                   <label htmlFor="modal-proj-root">Local Folder Path (optional)</label>
                   <input id="modal-proj-root" className="input mono" value={newRoot} onChange={(e) => setNewRoot(e.target.value)} placeholder="C:\path\to\project" />
+                </div>
+                <div className="form-field">
+                  <label>Attach Project Zip or Folder (optional)</label>
+                  <div className="btn-row">
+                    <input
+                      type="file"
+                      accept=".zip,.log,.txt,.db,.sqlite,.sqlite3,.json"
+                      style={{ display: "none" }}
+                      id="modal-attach-zip"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0] || null;
+                        e.target.value = "";
+                        setModalArchive(f);
+                        setModalFolderFiles([]);
+                        setModalAttachLabel(f ? f.name : null);
+                      }}
+                    />
+                    <button type="button" className="btn" onClick={() => document.getElementById("modal-attach-zip")?.click()}>
+                      Attach Zip / File
+                    </button>
+                    <input
+                      type="file"
+                      multiple
+                      {...({ webkitdirectory: "" } as Record<string, string>)}
+                      style={{ display: "none" }}
+                      id="modal-attach-folder"
+                      onChange={(e) => {
+                        const list = e.target.files;
+                        if (!list || list.length === 0) return;
+                        void extractFolderFiles(list).then((files) => {
+                          setModalFolderFiles(files);
+                          setModalArchive(null);
+                          setModalAttachLabel(`${files.length} file(s) ready from folder`);
+                        });
+                        e.target.value = "";
+                      }}
+                    />
+                    <button type="button" className="btn" onClick={() => document.getElementById("modal-attach-folder")?.click()}>
+                      Attach Folder
+                    </button>
+                    {modalAttachLabel ? <span className="badge info">{modalAttachLabel}</span> : null}
+                  </div>
                 </div>
                 <div className="btn-row" style={{ justifyContent: "flex-end", marginTop: 4 }}>
                   <button type="button" className="btn" onClick={() => setShowNewProject(false)}>Cancel</button>
