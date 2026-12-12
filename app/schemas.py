@@ -42,6 +42,7 @@ class SessionOut(BaseModel):
 
 class DiagnoseRequest(BaseModel):
     project_id: int
+    feature_id: int | None = None
     error_message: str = Field(min_length=1)
     logs: list[str] = Field(default_factory=list)
     stack_trace: str | None = None
@@ -101,7 +102,7 @@ class FixCreate(BaseModel):
     report_id: int | None = None
     decision_id: int | None = None
     description: str = Field(min_length=1)
-    status: str = "suggested"
+    status: str = Field(default="suggested", pattern="^(suggested|applied|rejected)$")
 
 class FixUpdate(BaseModel):
     status: str = Field(pattern="^(suggested|applied|rejected)$")

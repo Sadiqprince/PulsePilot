@@ -29,6 +29,47 @@ def _git_evidence(root: Path) -> tuple[bool, list[str]]:
         return False, []
 
 
+def _discover_log_files(root: Path) -> list[Path]:
+    candidates: list[Path] = []
+    for pattern in ("logs/*.log", "*.log"):
+        for p in root.glob(pattern):
+            try:
+                resolved = p.resolve()
+                resolved.relative_to(root)
+                if resolved.is_file():
+                    candidates.append(resolved)
+            except (ValueError, OSError):
+                continue
+    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return candidates[:5]
+
+
+def _tail_lines(path: Path, max_bytes: int = 65536, max_lines: int = 300) -> list[str]:
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as fh:
+            if size > max_bytes:
+                fh.seek(-max_bytes, 2)
+            raw = fh.read().decode("utf-8", errors="replace")
+        return raw.splitlines()[-max_lines:]
+    except OSError:
+        return []
+
+
+def _discover_sqlite_dbs(root: Path) -> list[Path]:
+    dbs: list[Path] = []
+    for pattern in ("*.db", "*.sqlite", "*.sqlite3"):
+        for p in root.glob(pattern):
+            try:
+                resolved = p.resolve()
+                resolved.relative_to(root)
+                if resolved.is_file():
+                    dbs.append(resolved)
+            except (ValueError, OSError):
+                continue
+    return dbs[:3]
+
+
 def monitor_project(project_id: int, db):
     project = db.get(Project, project_id)
     if not project:
@@ -40,19 +81,17 @@ def monitor_project(project_id: int, db):
     if not root.is_dir():
         raise ValueError(f"Project folder does not exist: {root}")
 
-    log_path = (root / "logs" / "app.log").resolve()
-    try:
-        log_path.relative_to(root)
-    except ValueError:
-        raise ValueError("Log path is outside the configured project folder")
+    log_files = _discover_log_files(root)
+    lines: list[str] = []
+    for lf in log_files:
+        lines.extend(_tail_lines(lf))
 
-    lines = []
-    if log_path.is_file():
-        lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-500:]
-
-    error_lines = [line for line in lines if "ERROR" in line or "Traceback" in line or "OperationalError" in line]
+    error_lines = [
+        line for line in lines
+        if any(tok in line for tok in ("ERROR", "Traceback", "OperationalError", "Exception", "CRITICAL"))
+    ]
     error_message = next(
-        (line for line in reversed(lines) if "OperationalError" in line or "ERROR" in line),
+        (line for line in reversed(lines) if "OperationalError" in line or "ERROR" in line or "CRITICAL" in line),
         ""
     )
     if not error_message and error_lines:
@@ -60,22 +99,22 @@ def monitor_project(project_id: int, db):
     if not error_message:
         error_message = "No error detected in the latest log entries."
 
-    db_file = root / "app.db"
+    db_files = _discover_sqlite_dbs(root)
     tables = []
     db_events = []
-    if db_file.is_file():
+    for db_file in db_files:
         try:
             uri = f"file:{db_file.as_posix()}?mode=ro"
             with sqlite3.connect(uri, uri=True, timeout=3) as conn:
-                tables = [row[0] for row in conn.execute(
+                found = [row[0] for row in conn.execute(
                     "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
                 ).fetchall()]
-                db_events.append("SQLite database opened in read-only mode.")
-                db_events.append("Tables found: " + (", ".join(tables) if tables else "none"))
+                tables.extend(found)
+                db_events.append(f"{db_file.name}: {len(found)} table(s) ({', '.join(found[:12])})")
         except sqlite3.Error as exc:
-            db_events.append(f"SQLite inspection error: {exc}")
-    else:
-        db_events.append("No app.db file found at the configured project root.")
+            db_events.append(f"SQLite inspection error ({db_file.name}): {exc}")
+    if not db_files:
+        db_events.append("No SQLite database files found at the configured project root.")
 
     git_available, git_changes = _git_evidence(root)
 
@@ -84,7 +123,7 @@ def monitor_project(project_id: int, db):
         payload = DiagnoseRequest(
             project_id=project_id,
             error_message=error_message,
-            logs=error_lines,
+            logs=error_lines[-80:],
             stack_trace="\n".join(error_lines[-30:]),
             database_events=db_events,
             source_files=[],
@@ -96,16 +135,29 @@ def monitor_project(project_id: int, db):
                                       error_message=error_message)
                            .order_by(DiagnosticReport.created_at.desc())
                            .first())
-        if existing_report is None:
+        has_applied_fix = False
+        if existing_report is not None:
+            has_applied_fix = (
+                db.query(FixRecord)
+                .filter_by(report_id=existing_report.id, status="applied")
+                .first()
+                is not None
+            )
+        if existing_report is None or has_applied_fix:
             report = DiagnosticReport(
                 project_id=project_id,
                 error_message=error_message,
                 likely_cause=result.likely_cause,
                 confidence=result.confidence,
                 evidence_json=json.dumps(result.evidence),
+                structured_evidence_json=json.dumps(result.structured_evidence),
                 affected_files_json=json.dumps(result.affected_files),
                 suggested_action=result.suggested_action,
-                diagnosis_source="langgraph_monitor"
+                diagnosis_source=result.diagnosis_source,
+                what_happened=result.what_happened,
+                why=result.why,
+                next_steps_json=json.dumps(result.next_steps),
+                evidence_source_statuses_json=json.dumps(result.evidence_source_statuses),
             )
             db.add(report)
             db.commit()
@@ -145,9 +197,9 @@ def monitor_project(project_id: int, db):
 
     return {
         "project_id": project_id,
-        "log_file": str(log_path),
+        "log_file": str(log_files[0]) if log_files else str(root / "logs" / "app.log"),
         "log_lines_read": len(lines),
-        "database_file": str(db_file) if db_file.is_file() else None,
+        "database_file": str(db_files[0]) if db_files else None,
         "database_tables": tables,
         "git_available": git_available,
         "git_changes": git_changes,

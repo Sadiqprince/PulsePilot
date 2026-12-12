@@ -20,6 +20,11 @@ def _load_memory_context(project_id: int, db: Session | None) -> dict:
         .all()
     )
     recent_files = [fc.file_path for fc in file_changes]
+    file_feature_map = {
+        fc.file_path.replace("\\", "/").lower(): fc.feature_id
+        for fc in file_changes
+        if fc.feature_id is not None
+    }
 
     repos = db.query(Repository).filter_by(project_id=project_id).all()
     repo_ids = [r.id for r in repos]
@@ -92,6 +97,7 @@ def _load_memory_context(project_id: int, db: Session | None) -> dict:
         "repositories": [{"id": r.id, "name": r.name, "local_path": r.local_path} for r in repos],
         "git_diff": git_diff,
         "recent_files": recent_files,
+        "file_feature_map": file_feature_map,
         "recent_commits": recent_commits,
         "past_fixes": past_fixes,
         "prior_diagnoses": prior_diagnoses,

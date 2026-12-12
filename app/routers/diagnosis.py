@@ -30,6 +30,22 @@ def diagnose(payload: DiagnoseRequest, db: Session = Depends(get_db)):
     if not db.get(Project, payload.project_id):
         raise HTTPException(status_code=404, detail="Project not found")
     result = run_diagnosis(payload, db=db)
+    inferred_feature_id = payload.feature_id
+    if inferred_feature_id is None and result.affected_files:
+        from app.models import FileChange
+        fc_rows = (
+            db.query(FileChange)
+            .filter_by(project_id=payload.project_id)
+            .filter(FileChange.feature_id.isnot(None))
+            .all()
+        )
+        fc_map = {fc.file_path.replace("\\", "/").lower(): fc.feature_id for fc in fc_rows}
+        for af in result.affected_files:
+            hit = fc_map.get(af.replace("\\", "/").lower())
+            if hit is not None:
+                inferred_feature_id = hit
+                break
+
     item = DiagnosticReport(
         project_id=payload.project_id, error_message=payload.error_message,
         likely_cause=result.likely_cause, confidence=result.confidence,
@@ -42,6 +58,7 @@ def diagnose(payload: DiagnoseRequest, db: Session = Depends(get_db)):
         why=result.why,
         next_steps_json=json.dumps(result.next_steps),
         evidence_source_statuses_json=json.dumps(result.evidence_source_statuses),
+        feature_id=inferred_feature_id,
     )
     db.add(item)
     db.flush()  # Assign the report ID before creating its linked suggested fix.

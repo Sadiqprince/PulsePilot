@@ -260,15 +260,22 @@ def _try_llm_analysis(
     affected_files: list[str],
     memory: dict,
 ) -> dict | None:
-    """Optionally call OpenAI or Gemini REST API when a key is configured."""
+    """Optionally call OpenAI, Gemini, or Groq REST API when a key is configured."""
     openai_key = os.getenv("OPENAI_API_KEY", "").strip()
     gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not openai_key and not gemini_key:
+    groq_keys = [
+        k.strip()
+        for k in (os.getenv("GROQ_API_KEY", ""), os.getenv("GROQ_BACKUP_API_KEY", ""))
+        if k.strip()
+    ]
+    if not openai_key and not gemini_key and not groq_keys:
         return None
 
     prompt = (
         "You are PulsePilot's root-cause debugger. Analyze the error, evidence, "
-        "affected files, and project memory below. Return ONLY valid JSON with keys: "
+        "affected files, and project memory below. Check past_fixes in project memory "
+        "for any '[applied]' fix related to this error—if one exists, highlight that this "
+        "is a regression of an applied fix. Return ONLY valid JSON with keys: "
         '"likely_cause" (concise 1-2 sentence root cause), '
         '"suggested_action" (concrete actionable fix), '
         '"confidence" (float between 0.0 and 1.0).\n\n'
@@ -278,8 +285,8 @@ def _try_llm_analysis(
         f"Project memory: {json.dumps(memory, default=str)[:3000]}"
     )
 
-    try:
-        if openai_key:
+    if openai_key:
+        try:
             model = os.getenv("DIAGNOSIS_LLM_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
             body = json.dumps({
                 "model": model,
@@ -306,8 +313,11 @@ def _try_llm_analysis(
                     "confidence": max(0.0, min(1.0, float(parsed.get("confidence", 0.75)))),
                     "diagnosis_source": f"langgraph_llm_openai:{model}",
                 }
+        except Exception:
+            pass
 
-        if gemini_key:
+    if gemini_key:
+        try:
             model = os.getenv("DIAGNOSIS_LLM_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
             body = json.dumps({
@@ -330,8 +340,41 @@ def _try_llm_analysis(
                     "confidence": max(0.0, min(1.0, float(parsed.get("confidence", 0.75)))),
                     "diagnosis_source": f"langgraph_llm_gemini:{model}",
                 }
-    except Exception:
-        return None
+        except Exception:
+            pass
+
+    groq_model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip() or "openai/gpt-oss-120b"
+    for groq_key in groq_keys:
+        try:
+            body = json.dumps({
+                "model": groq_model,
+                "response_format": {"type": "json_object"},
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.2,
+                "max_tokens": 900,
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                "https://api.groq.com/openai/v1/chat/completions",
+                data=body,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {groq_key}",
+                    "User-Agent": "PulsePilot/1.0",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+                content = raw["choices"][0]["message"]["content"]
+                parsed = json.loads(content)
+                return {
+                    "likely_cause": str(parsed["likely_cause"]),
+                    "suggested_action": str(parsed["suggested_action"]),
+                    "confidence": max(0.0, min(1.0, float(parsed.get("confidence", 0.75)))),
+                    "diagnosis_source": f"langgraph_llm_groq:{groq_model}",
+                }
+        except Exception:
+            continue
 
     return None
 

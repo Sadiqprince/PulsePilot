@@ -97,6 +97,25 @@ export function DiagnosisPage({ project }: Props) {
     return () => { cancelled = true; };
   }, [project?.id, historyRefreshKey, tick]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const [features, setFeatures] = useState<Awaited<ReturnType<typeof api.getFeatures>>>([]);
+  const [featureId, setFeatureId] = useState<string>("");
+
+  useEffect(() => {
+    if (!project?.id) return;
+    let cancelled = false;
+    api.getFeatures(project.id)
+      .then((rows) => {
+        if (!cancelled) {
+          setFeatures(rows);
+          setFeatureId("");
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setFeatures([]);
+      });
+    return () => { cancelled = true; };
+  }, [project?.id]);
+
   useEffect(() => {
     if (!project?.id || !selectedReportId) return;
     let cancelled = false;
@@ -146,6 +165,7 @@ export function DiagnosisPage({ project }: Props) {
     try {
       const result = await api.diagnose({
         project_id: project.id,
+        feature_id: featureId ? Number(featureId) : null,
         error_message: errorMessage.trim(),
         logs: linesToArray(logs),
         stack_trace: stackTrace.trim() || null,
@@ -228,9 +248,20 @@ export function DiagnosisPage({ project }: Props) {
                     <input id="diag-files" className="input mono" value={sourceFiles} onChange={(e) => setSourceFiles(e.target.value)} placeholder="app/main.py, app/routers/diagnosis.py" />
                   </div>
                 </div>
-                <div className="form-field">
-                  <label htmlFor="diag-git">Git changes (one per line)</label>
-                  <input id="diag-git" className="input mono" value={gitChanges} onChange={(e) => setGitChanges(e.target.value)} placeholder="M app/main.py" />
+                <div className="form-row">
+                  <div className="form-field">
+                    <label htmlFor="diag-git">Git changes (one per line)</label>
+                    <input id="diag-git" className="input mono" value={gitChanges} onChange={(e) => setGitChanges(e.target.value)} placeholder="M app/main.py" />
+                  </div>
+                  <div className="form-field">
+                    <label htmlFor="diag-feature">Related feature (optional, auto-detected if blank)</label>
+                    <select id="diag-feature" className="select" value={featureId} onChange={(e) => setFeatureId(e.target.value)}>
+                      <option value="">Auto-detect from affected files</option>
+                      {features.map((f) => (
+                        <option key={f.id} value={String(f.id)}>{f.name} ({f.status})</option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </div>
             </details>
@@ -331,6 +362,45 @@ export function DiagnosisPage({ project }: Props) {
                     <span><span className="k">Project </span><span className="v mono">#{activeReport.project_id}</span></span>
                   </div>
                 </div>
+
+                {(activeReport.what_happened || activeReport.why) ? (
+                  <div className="split">
+                    {activeReport.what_happened ? (
+                      <div className="card" style={{ boxShadow: "none", padding: 14 }}>
+                        <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 6, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".5px" }}>What happened</div>
+                        <div style={{ fontSize: 13, lineHeight: 1.55 }}>{activeReport.what_happened}</div>
+                      </div>
+                    ) : null}
+                    {activeReport.why ? (
+                      <div className="card" style={{ boxShadow: "none", padding: 14 }}>
+                        <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 6, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".5px" }}>Why</div>
+                        <div style={{ fontSize: 13, lineHeight: 1.55 }}>{activeReport.why}</div>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {activeReport.next_steps && activeReport.next_steps.length > 0 ? (
+                  <div>
+                    <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".5px" }}>Next steps</div>
+                    <ol className="list" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 6 }}>
+                      {activeReport.next_steps.map((step, i) => (
+                        <li key={i} style={{ fontSize: 13, lineHeight: 1.5 }}>{step}</li>
+                      ))}
+                    </ol>
+                  </div>
+                ) : null}
+
+                {activeReport.evidence_source_statuses && Object.keys(activeReport.evidence_source_statuses).length > 0 ? (
+                  <div>
+                    <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8, fontWeight: 700, textTransform: "uppercase", letterSpacing: ".5px" }}>Evidence sources</div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                      {Object.entries(activeReport.evidence_source_statuses).map(([src, status]) => (
+                        <span key={src} className="badge mono">{src}: {status}</span>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
 
                 <div className="split">
                   <div>

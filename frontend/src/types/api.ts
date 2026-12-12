@@ -46,11 +46,16 @@ export type DiagnosisReport = {
   affected_files: string[];
   suggested_action: string | null;
   diagnosis_source: string;
+  what_happened?: string | null;
+  why?: string | null;
+  next_steps?: string[];
+  evidence_source_statuses?: Record<string, string>;
   created_at: string;
 };
 
 export type DiagnoseRequest = {
   project_id: number;
+  feature_id?: number | null;
   error_message: string;
   logs: string[];
   stack_trace?: string | null;

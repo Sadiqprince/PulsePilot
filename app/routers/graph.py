@@ -169,7 +169,14 @@ def get_knowledge_graph(
     fixes = db.query(FixRecord).filter_by(project_id=project_id).all()
     repositories = db.query(Repository).filter_by(project_id=project_id).all()
     repo_ids = [r.id for r in repositories]
-    scans = db.query(GitScan).filter(GitScan.repository_id.in_(repo_ids)).all() if repo_ids else []
+    scans = (
+        db.query(GitScan)
+        .filter(GitScan.repository_id.in_(repo_ids))
+        .order_by(GitScan.scanned_at.desc())
+        .limit(15)
+        .all()
+        if repo_ids else []
+    )
     agent_sessions = db.query(AgentPlaySession).filter_by(project_id=project_id).all()
     features = db.query(FeatureItem).filter_by(project_id=project_id).all()
     decisions = db.query(DecisionRecord).filter_by(project_id=project_id).all()

@@ -143,6 +143,45 @@ class PulsePilotAPITests(unittest.TestCase):
         fix_id = fix_list[0]["id"]
         patched = self.client.patch(f"/api/fixes/{fix_id}", json={"status": "applied"})
         self.assertEqual(patched.status_code, 200)
+
+        # Verify FixCreate rejects invalid status
+        bad_fix = self.client.post(
+            "/api/fixes",
+            json={"project_id": project_id, "description": "Invalid status test", "status": "bogus"},
+        )
+        self.assertEqual(bad_fix.status_code, 422)
+
+        # Verify POST /api/diagnose auto-infers feature_id from matching FileChange
+        feat = self.client.post(
+            "/api/features",
+            json={"project_id": project_id, "name": "Auth Feature", "status": "in_progress"},
+        )
+        self.assertEqual(feat.status_code, 201)
+        feat_id = feat.json()["id"]
+        fc = self.client.post(
+            "/api/files",
+            json={"project_id": project_id, "file_path": "app/auth_guard.py", "change_type": "modified", "feature_id": feat_id},
+        )
+        self.assertEqual(fc.status_code, 201)
+        d3 = self.client.post(
+            "/api/diagnose",
+            json={
+                "project_id": project_id,
+                "error_message": "401 Unauthorized in auth_guard",
+                "source_files": ["app/auth_guard.py"],
+            },
+        )
+        self.assertEqual(d3.status_code, 201)
+        graph_res = self.client.get(f"/api/graph/{project_id}")
+        self.assertEqual(graph_res.status_code, 200)
+        edges = graph_res.json().get("edges", [])
+        self.assertTrue(
+            any(
+                e.get("source") == f"feature:{feat_id}"
+                and e.get("target") == f"diagnostic_report:{d3.json()['id']}"
+                for e in edges
+            )
+        )
         self.assertEqual(patched.json()["status"], "applied")
         self.assertIsNotNone(patched.json()["applied_at"])
 
