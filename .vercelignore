@@ -1,0 +1,14 @@
+.venv
+.env
+.env.*
+!.env.example
+__pycache__
+*.pyc
+*.db
+*.db-shm
+*.db-wal
+_uvicorn.*.log
+frontend/node_modules
+frontend/dist
+design-ref
+.git
