@@ -408,3 +408,78 @@ def get_knowledge_graph_node(project_id: int, node_id: str, db: Session = Depend
     neighbors = [item for item in graph["nodes"] if item["id"] in neighbor_ids]
     return {"project_id": project_id, "node": node,
             "relationships": relationships, "neighbors": neighbors}
+
+
+def build_cortexviz_payload(project_id: int, db: Session) -> dict:
+    """Build a read-only CortexViz-compatible Memory Galaxy, Trace, Wiki/Board, and Consolidation payload."""
+    graph = get_knowledge_graph(project_id=project_id, db=db)
+    timeline = get_graph_timeline(project_id=project_id, db=db)
+    nodes = graph["nodes"]
+
+    features_board: dict[str, list[dict]] = {"planned": [], "in_progress": [], "done": []}
+    decisions_wiki: list[dict] = []
+    fixes_board: dict[str, list[dict]] = {"suggested": [], "applied": [], "rejected": []}
+    open_errors: list[dict] = []
+
+    for node in nodes:
+        ntype = node["type"]
+        props = node.get("properties", {})
+        if ntype == "feature":
+            status = props.get("status", "planned")
+            bucket = status if status in features_board else "planned"
+            features_board[bucket].append({"id": node["id"], "name": node["label"], "description": props.get("description")})
+        elif ntype == "decision":
+            decisions_wiki.append({
+                "id": node["id"],
+                "title": node["label"],
+                "rationale": props.get("rationale"),
+                "alternatives": props.get("alternatives"),
+            })
+        elif ntype == "fix":
+            status = props.get("status", "suggested")
+            bucket = status if status in fixes_board else "suggested"
+            fixes_board[bucket].append({"id": node["id"], "description": node["label"], "report_id": props.get("report_id")})
+        elif ntype == "diagnostic_report":
+            open_errors.append({
+                "id": node["id"],
+                "likely_cause": node["label"],
+                "confidence": props.get("confidence"),
+                "affected_files": props.get("affected_files", []),
+            })
+
+    trace_types = {"coding_session", "agentplay_session", "agentplay_event", "diagnostic_report", "file_change", "git_scan"}
+    execution_trace = [ev for ev in timeline["events"] if ev["type"] in trace_types]
+
+    return {
+        "schema": "cortexviz/v1",
+        "read_only": True,
+        "project_id": project_id,
+        "galaxy": {
+            "nodes": nodes,
+            "edges": graph["edges"],
+            "counts": graph["counts"],
+        },
+        "execution_trace": {
+            "count": len(execution_trace),
+            "events": execution_trace,
+        },
+        "wiki_board": {
+            "features": features_board,
+            "decisions": decisions_wiki,
+            "fixes": fixes_board,
+        },
+        "consolidation": {
+            "total_nodes": len(nodes),
+            "total_edges": len(graph["edges"]),
+            "applied_fixes": len(fixes_board["applied"]),
+            "pending_fixes": len(fixes_board["suggested"]),
+            "completed_features": len(features_board["done"]),
+            "diagnosed_errors": len(open_errors),
+        },
+    }
+
+
+@router.get("/{project_id}/cortexviz")
+def get_cortexviz_view(project_id: int, db: Session = Depends(get_db)):
+    """Return a read-only CortexViz Memory Galaxy, Execution Trace, Wiki/Board, and Consolidation view."""
+    return build_cortexviz_payload(project_id=project_id, db=db)

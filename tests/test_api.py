@@ -215,6 +215,16 @@ class PulsePilotAPITests(unittest.TestCase):
         self.assertEqual(timeline.status_code, 200)
         self.assertGreaterEqual(timeline.json()["count"], 1)
 
+        cortexviz = self.client.get(f"/api/graph/{project_id}/cortexviz")
+        self.assertEqual(cortexviz.status_code, 200)
+        cv_data = cortexviz.json()
+        self.assertEqual(cv_data["schema"], "cortexviz/v1")
+        self.assertTrue(cv_data["read_only"])
+        self.assertIn("galaxy", cv_data)
+        self.assertIn("execution_trace", cv_data)
+        self.assertIn("wiki_board", cv_data)
+        self.assertIn("consolidation", cv_data)
+
     def test_features_decisions_and_handoff(self):
         project_id = self.client.post(
             "/api/projects",
