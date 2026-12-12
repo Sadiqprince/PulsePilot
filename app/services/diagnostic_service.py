@@ -3,10 +3,12 @@ from app.schemas import DiagnoseRequest, DiagnosisResult
 from app.services.diagnostic_graph import run_graph
 
 
-def run_diagnosis(payload: DiagnoseRequest) -> DiagnosisResult:
-
-    # Convert the request data into a dictionary
-    data = payload.model_dump()
+def run_diagnosis(payload):
+    # Accept either a pydantic model or a plain dict.
+    if hasattr(payload, "model_dump"):
+        data = payload.model_dump()
+    else:
+        data = dict(payload)
 
     # Run the LangGraph workflow
     result = run_graph(data)
