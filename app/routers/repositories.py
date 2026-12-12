@@ -105,13 +105,19 @@ def _scan_github_remote(db: Session, repo: Repository, slug: str):
 
 def _scan_repository(db: Session, repo: Repository):
     raw_local = (repo.local_path or "").strip()
-    path = Path(raw_local).expanduser() if raw_local else None
+    slug = _parse_github_slug(repo.remote_url) or _parse_github_slug(raw_local)
+    path = Path(raw_local).expanduser() if raw_local and raw_local != "." else None
     if path is None or not path.exists() or not path.is_dir():
-        slug = _parse_github_slug(repo.remote_url) or _parse_github_slug(raw_local)
         if slug:
             return _scan_github_remote(db, repo, slug)
         raise HTTPException(status_code=400, detail=f"Repository path does not exist: {repo.local_path}")
-    if _git(str(path), "rev-parse", "--is-inside-work-tree").lower() != "true":
+    try:
+        is_tree = _git(str(path), "rev-parse", "--is-inside-work-tree").lower() == "true"
+    except HTTPException:
+        if slug:
+            return _scan_github_remote(db, repo, slug)
+        raise
+    if not is_tree:
         raise HTTPException(status_code=400, detail=f"Not a Git working tree: {repo.local_path}")
 
     branch = _git(str(path), "branch", "--show-current") or "(detached HEAD)"
@@ -164,7 +170,10 @@ def _scan_repository(db: Session, repo: Repository):
 def register_repository(payload: RepositoryCreate, db: Session = Depends(get_db)):
     if not db.get(Project, payload.project_id):
         raise HTTPException(status_code=404, detail="Project not found")
-    path = str(Path(payload.local_path).expanduser())
+    raw_local = (payload.local_path or "").strip()
+    if not raw_local and not (payload.remote_url or "").strip():
+        raise HTTPException(status_code=422, detail="Either local_path or remote_url is required")
+    path = str(Path(raw_local).expanduser()) if raw_local else (payload.remote_url or "").strip()
     item = db.query(Repository).filter_by(project_id=payload.project_id, local_path=path).first()
     if item:
         item.name = payload.name
