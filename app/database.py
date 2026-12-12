@@ -5,7 +5,18 @@ from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 load_dotenv()
 _default_db = "sqlite:////tmp/pulsepilot.db" if os.getenv("VERCEL") else "sqlite:///./pulsepilot.db"
-DATABASE_URL = os.getenv("DATABASE_URL", _default_db)
+_raw_db_url = (
+    os.getenv("DATABASE_URL")
+    or os.getenv("POSTGRES_URL")
+    or os.getenv("POSTGRES_PRISMA_URL")
+    or _default_db
+).strip()
+if _raw_db_url.startswith("postgres://"):
+    DATABASE_URL = "postgresql+psycopg2://" + _raw_db_url[len("postgres://"):]
+elif _raw_db_url.startswith("postgresql://"):
+    DATABASE_URL = "postgresql+psycopg2://" + _raw_db_url[len("postgresql://"):]
+else:
+    DATABASE_URL = _raw_db_url
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True)
 

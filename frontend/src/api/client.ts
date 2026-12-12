@@ -117,6 +117,8 @@ export const api = {
   getDecisions: (projectId: number) => request<DecisionRecord[]>(`/api/decisions?project_id=${projectId}`),
   createDecision: (payload: { project_id: number; title: string; rationale?: string | null; alternatives?: string | null }) =>
     request<DecisionRecord>("/api/decisions", { method: "POST", body: JSON.stringify(payload) }),
+  createFileChange: (payload: { project_id: number; file_path: string; change_type?: string; summary?: string | null; feature_id?: number | null }) =>
+    request<{ id: number; project_id: number; file_path: string; change_type: string; summary: string | null; created_at: string }>("/api/files", { method: "POST", body: JSON.stringify(payload) }),
   getHandoff: (projectId: number) => request<HandoffSummary>(`/api/projects/${projectId}/handoff`),
   getGraph: (projectId: number) => request<GraphResponse>(`/api/graph/${projectId}`),
   getGraphTimeline: (projectId: number) => request<GraphTimelineResponse>(`/api/graph/${projectId}/timeline`),

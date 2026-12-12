@@ -33,8 +33,16 @@ export function MemoryPage({ project }: Props) {
 
   const [featName, setFeatName] = useState("");
   const [featDesc, setFeatDesc] = useState("");
+  const [featStatus, setFeatStatus] = useState<"planned" | "in_progress" | "done">("planned");
   const [savingFeat, setSavingFeat] = useState(false);
   const [busyFeatId, setBusyFeatId] = useState<number | null>(null);
+
+  const [filePath, setFilePath] = useState("");
+  const [fileChangeType, setFileChangeType] = useState<"modified" | "added" | "deleted">("modified");
+  const [fileFeatureId, setFileFeatureId] = useState<string>("");
+  const [fileSummary, setFileSummary] = useState("");
+  const [savingFile, setSavingFile] = useState(false);
+  const [savedFileMsg, setSavedFileMsg] = useState<string | null>(null);
 
   const [decTitle, setDecTitle] = useState("");
   const [decRationale, setDecRationale] = useState("");
@@ -131,10 +139,11 @@ export function MemoryPage({ project }: Props) {
         project_id: projectId,
         name: featName.trim(),
         description: featDesc.trim() || null,
-        status: "planned",
+        status: featStatus,
       });
       setFeatName("");
       setFeatDesc("");
+      setFeatStatus("planned");
       setRefreshKey((k) => k + 1);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Failed to add feature.");
@@ -176,6 +185,32 @@ export function MemoryPage({ project }: Props) {
       setActionError(err instanceof Error ? err.message : "Failed to record decision.");
     } finally {
       setSavingDec(false);
+    }
+  };
+
+  const handleAddFileChange = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!projectId || !filePath.trim()) return;
+    setSavingFile(true);
+    setActionError(null);
+    setSavedFileMsg(null);
+    try {
+      const created = await api.createFileChange({
+        project_id: projectId,
+        file_path: filePath.trim(),
+        change_type: fileChangeType,
+        summary: fileSummary.trim() || null,
+        feature_id: fileFeatureId ? Number(fileFeatureId) : null,
+      });
+      setSavedFileMsg(`Recorded ${created.file_path} (${created.change_type})`);
+      setFilePath("");
+      setFileSummary("");
+      setFileFeatureId("");
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to record file change.");
+    } finally {
+      setSavingFile(false);
     }
   };
 
@@ -276,9 +311,17 @@ export function MemoryPage({ project }: Props) {
                   <input id="feat-name" className="input" value={featName} onChange={(e) => setFeatName(e.target.value)} placeholder="e.g., User Authentication" required />
                 </div>
                 <div className="form-field">
-                  <label htmlFor="feat-desc">Description</label>
-                  <input id="feat-desc" className="input" value={featDesc} onChange={(e) => setFeatDesc(e.target.value)} placeholder="Scope or goal" />
+                  <label htmlFor="feat-status">Status</label>
+                  <select id="feat-status" className="select" value={featStatus} onChange={(e) => setFeatStatus(e.target.value as "planned" | "in_progress" | "done")}>
+                    <option value="planned">planned</option>
+                    <option value="in_progress">in_progress</option>
+                    <option value="done">done</option>
+                  </select>
                 </div>
+              </div>
+              <div className="form-field">
+                <label htmlFor="feat-desc">Description</label>
+                <input id="feat-desc" className="input" value={featDesc} onChange={(e) => setFeatDesc(e.target.value)} placeholder="Scope or goal" />
               </div>
               <div className="btn-row">
                 <button type="submit" className="btn primary" disabled={savingFeat || !featName.trim()}>
@@ -522,6 +565,55 @@ export function MemoryPage({ project }: Props) {
               </ul>
             )}
           </div>
+        </div>
+      </div>
+
+      {/* Files Layer */}
+      <div className="panel" style={{ marginTop: 16 }}>
+        <div className="panel-header">
+          <div>
+            <h2 className="panel-title">Files Layer</h2>
+            <p className="card-sub">Manually record a touched file and link it to a feature for automatic error-to-feature mapping.</p>
+          </div>
+          {savedFileMsg ? <span className="badge ok">{savedFileMsg}</span> : null}
+        </div>
+        <div className="panel-body">
+          <form className="form" onSubmit={handleAddFileChange}>
+            <div className="form-row">
+              <div className="form-field">
+                <label htmlFor="fc-path">File Path *</label>
+                <input id="fc-path" className="input mono" value={filePath} onChange={(e) => setFilePath(e.target.value)} placeholder="e.g., src/checkout/stripe_webhook.py" required />
+              </div>
+              <div className="form-field">
+                <label htmlFor="fc-type">Change Type</label>
+                <select id="fc-type" className="select" value={fileChangeType} onChange={(e) => setFileChangeType(e.target.value as "modified" | "added" | "deleted")}>
+                  <option value="modified">modified</option>
+                  <option value="added">added</option>
+                  <option value="deleted">deleted</option>
+                </select>
+              </div>
+            </div>
+            <div className="form-row">
+              <div className="form-field">
+                <label htmlFor="fc-feat">Linked Feature (optional)</label>
+                <select id="fc-feat" className="select" value={fileFeatureId} onChange={(e) => setFileFeatureId(e.target.value)}>
+                  <option value="">None</option>
+                  {features.map((f) => (
+                    <option key={f.id} value={String(f.id)}>{f.name} ({f.status})</option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-field">
+                <label htmlFor="fc-summary">Summary</label>
+                <input id="fc-summary" className="input" value={fileSummary} onChange={(e) => setFileSummary(e.target.value)} placeholder="What changed in this file?" />
+              </div>
+            </div>
+            <div className="btn-row">
+              <button type="submit" className="btn primary" disabled={savingFile || !filePath.trim()}>
+                {savingFile ? "Saving..." : "+ Record File Change"}
+              </button>
+            </div>
+          </form>
         </div>
       </div>
     </>
