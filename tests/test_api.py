@@ -231,6 +231,11 @@ class PulsePilotAPITests(unittest.TestCase):
         self.assertIn("User Authentication", md)
         self.assertIn("Use Supabase for auth", md)
 
+        # Ensure populated projects with cross-linked features/decisions/fixes delete cleanly under FK=ON
+        deleted = self.client.delete(f"/api/projects/{project_id}")
+        self.assertEqual(deleted.status_code, 200)
+        self.assertTrue(deleted.json()["deleted"])
+
 
 if __name__ == "__main__":
     unittest.main()

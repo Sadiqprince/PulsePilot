@@ -1,7 +1,18 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models import Project
+from app.models import (
+    AgentPlaySession,
+    CodingSession,
+    DecisionRecord,
+    DiagnosticReport,
+    FeatureItem,
+    FileChange,
+    FixRecord,
+    GitScan,
+    Project,
+    Repository,
+)
 from app.schemas import ProjectCreate, ProjectOut, ProjectUpdate
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
@@ -39,6 +50,17 @@ def delete_project(project_id: int, db: Session = Depends(get_db)):
     item = db.get(Project, project_id)
     if not item:
         raise HTTPException(status_code=404, detail="Project not found")
+    repo_ids = [r.id for r in db.query(Repository.id).filter_by(project_id=project_id).all()]
+    if repo_ids:
+        db.query(GitScan).filter(GitScan.repository_id.in_(repo_ids)).delete(synchronize_session=False)
+    db.query(FixRecord).filter_by(project_id=project_id).delete(synchronize_session=False)
+    db.query(FileChange).filter_by(project_id=project_id).delete(synchronize_session=False)
+    db.query(DiagnosticReport).filter_by(project_id=project_id).delete(synchronize_session=False)
+    db.query(DecisionRecord).filter_by(project_id=project_id).delete(synchronize_session=False)
+    db.query(FeatureItem).filter_by(project_id=project_id).delete(synchronize_session=False)
+    db.query(CodingSession).filter_by(project_id=project_id).delete(synchronize_session=False)
+    db.query(AgentPlaySession).filter_by(project_id=project_id).delete(synchronize_session=False)
+    db.query(Repository).filter_by(project_id=project_id).delete(synchronize_session=False)
     db.delete(item)
     db.commit()
     return {"deleted": True, "id": project_id}
