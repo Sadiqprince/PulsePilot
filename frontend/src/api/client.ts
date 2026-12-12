@@ -148,5 +148,45 @@ export const api = {
     request<{ langgraph: boolean; groq: boolean; groq_model: string; huggingface: boolean; hf_model: string; jev_ai: boolean; jev_model: string; gemini: boolean; openai: boolean; llm_model: string | null }>("/api/diagnose/engines"),
   getReport: (reportId: number) => request<DiagnosisReport>(`/api/report/${reportId}`),
   monitor: (projectId: number) => request<MonitorResult>(`/api/monitor/${projectId}`, { method: "POST" }),
+  uploadProjectArchive: async (projectId: number, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch(`${BASE_URL}/api/projects/${projectId}/upload-archive`, {
+      method: "POST",
+      body: form,
+    });
+    if (!res.ok) {
+      let detail = `Upload failed (${res.status})`;
+      try {
+        const body = await res.json();
+        detail = typeof body?.detail === "string" ? body.detail : detail;
+      } catch {
+        // ignore
+      }
+      throw new ApiError(res.status, detail);
+    }
+    return (await res.json()) as {
+      project_id: number;
+      indexed_files: number;
+      log_files_found: number;
+      log_lines_read: number;
+      database_tables: string[];
+      diagnosis_report_id: number | null;
+      message: string;
+    };
+  },
+  uploadProjectFiles: (projectId: number, files: Array<{ path: string; content: string }>) =>
+    request<{
+      project_id: number;
+      indexed_files: number;
+      log_files_found: number;
+      log_lines_read: number;
+      database_tables: string[];
+      diagnosis_report_id: number | null;
+      message: string;
+    }>(`/api/projects/${projectId}/upload-files`, {
+      method: "POST",
+      body: JSON.stringify({ files }),
+    }),
 };
 

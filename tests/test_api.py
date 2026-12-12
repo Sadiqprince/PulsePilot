@@ -285,6 +285,38 @@ class PulsePilotAPITests(unittest.TestCase):
         self.assertEqual(deleted.status_code, 200)
         self.assertTrue(deleted.json()["deleted"])
 
+    def test_upload_archive_and_files(self):
+        import io
+        import zipfile
+
+        project_id = self.client.post(
+            "/api/projects",
+            json={"name": "Upload Archive Test"},
+        ).json()["id"]
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("src/app.py", "print('hello')\n")
+            zf.writestr("logs/app.log", "ERROR 2026-12-12 sqlite3.OperationalError: database is locked\n")
+        buf.seek(0)
+
+        up = self.client.post(
+            f"/api/projects/{project_id}/upload-archive",
+            files={"file": ("project.zip", buf.getvalue(), "application/zip")},
+        )
+        self.assertEqual(up.status_code, 200)
+        body = up.json()
+        self.assertGreaterEqual(body["indexed_files"], 1)
+        self.assertEqual(body["log_files_found"], 1)
+        self.assertIsNotNone(body["diagnosis_report_id"])
+
+        up_files = self.client.post(
+            f"/api/projects/{project_id}/upload-files",
+            json={"files": [{"path": "src/routes.ts", "content": "export const ok = true;\n"}]},
+        )
+        self.assertEqual(up_files.status_code, 200)
+        self.assertEqual(up_files.json()["indexed_files"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

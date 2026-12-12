@@ -135,6 +135,63 @@ export function DashboardPage({
     }
   };
 
+  const archiveInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleArchiveUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!projectId || !file) return;
+    setMonitoring(true);
+    setMonitorMsg(null);
+    setError(null);
+    try {
+      const res = await api.uploadProjectArchive(projectId, file);
+      setMonitorMsg(res.message);
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Archive upload failed.");
+    } finally {
+      setMonitoring(false);
+    }
+  };
+
+  const handleFolderUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!projectId || !fileList || fileList.length === 0) return;
+    const skipDirs = new Set(["node_modules", ".git", ".venv", "venv", "__pycache__", "dist", "build", ".next"]);
+    const allowedExts = new Set([".py", ".ts", ".tsx", ".js", ".jsx", ".json", ".sql", ".md", ".log", ".txt", ".yml", ".yaml"]);
+    const selected: Array<{ path: string; content: string }> = [];
+    setMonitoring(true);
+    setMonitorMsg(null);
+    setError(null);
+    try {
+      for (const file of Array.from(fileList)) {
+        if (selected.length >= 120) break;
+        const rel = (file.webkitRelativePath || file.name).replace(/\\/g, "/");
+        const parts = rel.split("/");
+        if (parts.some((p) => skipDirs.has(p))) continue;
+        const dotIdx = rel.lastIndexOf(".");
+        const ext = dotIdx >= 0 ? rel.slice(dotIdx).toLowerCase() : "";
+        if (!allowedExts.has(ext) || file.size > 200_000) continue;
+        const content = await file.text();
+        selected.push({ path: rel, content });
+      }
+      e.target.value = "";
+      if (selected.length === 0) {
+        setMonitorMsg("No supported code or log files found in selected folder.");
+        return;
+      }
+      const res = await api.uploadProjectFiles(projectId, selected);
+      setMonitorMsg(res.message);
+      setRefreshKey((k) => k + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Folder upload failed.");
+    } finally {
+      setMonitoring(false);
+    }
+  };
+
   const donutSegments = useMemo(() => {
     const fileNodes = (graph?.nodes || []).filter((n) =>
       ["file_change", "agentplay_file", "repository", "commit"].includes(n.type)
@@ -292,6 +349,39 @@ export function DashboardPage({
               title={project.root_path ? "Scan project folder for logs and git changes" : "Set a local folder path first"}
             >
               {monitoring ? "Scanning..." : "Scan Folder"}
+            </button>
+            <input
+              ref={archiveInputRef}
+              type="file"
+              accept=".zip,.log,.txt,.db,.sqlite,.sqlite3,.json"
+              style={{ display: "none" }}
+              onChange={(e) => void handleArchiveUpload(e)}
+            />
+            <button
+              type="button"
+              className="btn"
+              onClick={() => archiveInputRef.current?.click()}
+              disabled={monitoring}
+              title="Attach a .zip project archive, .log file, or SQLite .db file"
+            >
+              Attach Zip / File
+            </button>
+            <input
+              ref={folderInputRef}
+              type="file"
+              multiple
+              {...({ webkitdirectory: "" } as Record<string, string>)}
+              style={{ display: "none" }}
+              onChange={(e) => void handleFolderUpload(e)}
+            />
+            <button
+              type="button"
+              className="btn"
+              onClick={() => folderInputRef.current?.click()}
+              disabled={monitoring}
+              title="Select a local project folder directly from your browser"
+            >
+              Attach Folder
             </button>
             <label className="badge" style={{ display: "inline-flex", gap: 6, alignItems: "center", cursor: "pointer" }}>
               <input type="checkbox" checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} /> Auto
