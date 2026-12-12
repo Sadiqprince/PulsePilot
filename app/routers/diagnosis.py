@@ -14,9 +14,15 @@ def to_dict(item):
         "id": item.id, "project_id": item.project_id,
         "error_message": item.error_message, "likely_cause": item.likely_cause,
         "confidence": item.confidence, "evidence": json.loads(item.evidence_json or "[]"),
+        "structured_evidence": json.loads(getattr(item, "structured_evidence_json", None) or "[]"),
         "affected_files": json.loads(item.affected_files_json or "[]"),
         "suggested_action": item.suggested_action,
-        "diagnosis_source": item.diagnosis_source, "created_at": item.created_at
+        "diagnosis_source": item.diagnosis_source,
+        "what_happened": getattr(item, "what_happened", None),
+        "why": getattr(item, "why", None),
+        "next_steps": json.loads(getattr(item, "next_steps_json", None) or "[]"),
+        "evidence_source_statuses": json.loads(getattr(item, "evidence_source_statuses_json", None) or "{}"),
+        "created_at": item.created_at,
     }
 
 @router.post("/diagnose", response_model=ReportOut, status_code=201)
@@ -28,9 +34,14 @@ def diagnose(payload: DiagnoseRequest, db: Session = Depends(get_db)):
         project_id=payload.project_id, error_message=payload.error_message,
         likely_cause=result.likely_cause, confidence=result.confidence,
         evidence_json=json.dumps(result.evidence),
+        structured_evidence_json=json.dumps(result.structured_evidence),
         affected_files_json=json.dumps(result.affected_files),
         suggested_action=result.suggested_action,
-        diagnosis_source=result.diagnosis_source
+        diagnosis_source=result.diagnosis_source,
+        what_happened=result.what_happened,
+        why=result.why,
+        next_steps_json=json.dumps(result.next_steps),
+        evidence_source_statuses_json=json.dumps(result.evidence_source_statuses),
     )
     db.add(item)
     db.flush()  # Assign the report ID before creating its linked suggested fix.

@@ -118,6 +118,17 @@ class PulsePilotAPITests(unittest.TestCase):
         self.assertGreaterEqual(body2["confidence"], 0.8)
         self.assertIn("app/main.py", body2["affected_files"])
         self.assertTrue(any("Jev Triage" in ev for ev in body2["evidence"]))
+        self.assertTrue(body2["what_happened"])
+        self.assertTrue(body2["why"])
+        self.assertGreaterEqual(len(body2["next_steps"]), 1)
+        self.assertIn("log", body2["evidence_source_statuses"])
+
+        # Verify persisted fields survive GET /api/report/{id}
+        fetched = self.client.get(f"/api/report/{body2['id']}").json()
+        self.assertEqual(fetched["what_happened"], body2["what_happened"])
+        self.assertEqual(fetched["why"], body2["why"])
+        self.assertEqual(fetched["next_steps"], body2["next_steps"])
+        self.assertEqual(fetched["evidence_source_statuses"], body2["evidence_source_statuses"])
 
         engines = self.client.get("/api/diagnose/engines")
         self.assertEqual(engines.status_code, 200)

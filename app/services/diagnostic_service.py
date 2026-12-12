@@ -89,6 +89,7 @@ def _load_memory_context(project_id: int, db: Session | None) -> dict:
 
     return {
         "root_path": root_path,
+        "repositories": [{"id": r.id, "name": r.name, "local_path": r.local_path} for r in repos],
         "git_diff": git_diff,
         "recent_files": recent_files,
         "recent_commits": recent_commits,

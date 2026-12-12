@@ -53,9 +53,14 @@ class DiagnosisResult(BaseModel):
     likely_cause: str
     confidence: float | None = Field(default=None, ge=0, le=1)
     evidence: list[str] = Field(default_factory=list)
+    structured_evidence: list[dict] = Field(default_factory=list)
     affected_files: list[str] = Field(default_factory=list)
     suggested_action: str | None = None
     diagnosis_source: str = "demo_fallback"
+    what_happened: str | None = None
+    why: str | None = None
+    next_steps: list[str] = Field(default_factory=list)
+    evidence_source_statuses: dict[str, str] = Field(default_factory=dict)
 
 class ReportOut(BaseModel):
     id: int
@@ -64,9 +69,14 @@ class ReportOut(BaseModel):
     likely_cause: str
     confidence: float | None
     evidence: list[str]
+    structured_evidence: list[dict] = Field(default_factory=list)
     affected_files: list[str]
     suggested_action: str | None
     diagnosis_source: str
+    what_happened: str | None = None
+    why: str | None = None
+    next_steps: list[str] = Field(default_factory=list)
+    evidence_source_statuses: dict[str, str] = Field(default_factory=dict)
     created_at: datetime
 
 class FileChangeCreate(BaseModel):

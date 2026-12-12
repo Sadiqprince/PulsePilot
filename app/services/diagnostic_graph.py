@@ -2,6 +2,8 @@ import asyncio
 import json
 import os
 import re
+import sqlite3
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -127,15 +129,39 @@ def log_reader(state: PulsePilotState):
     return {"log_evidence": evidence}
 
 
-# 3. Database Checker
+# 3. Database Checker (with read-only app.db verification)
+def _db_tables_readonly(db_path: Path) -> list[str]:
+    uri = f"file:{db_path.as_posix()}?mode=ro"
+    with sqlite3.connect(uri, uri=True, timeout=3) as conn:
+        rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    return [row[0] for row in rows]
+
+
 def database_checker(state: PulsePilotState):
     payload = state["payload"]
+    memory = state.get("memory_context") or {}
     evidence = [str(e) for e in payload.get("database_events", []) if str(e).strip()]
-    error = payload.get("error_message", "").lower()
+    error = payload.get("error_message", "")
+    error_low = error.lower()
 
-    if "no such table" in error:
-        evidence.append("Required database table does not exist.")
-    elif any(w in error for w in ["database", "sql", "query", "connection refused", "sqlite", "postgres"]):
+    match = re.search(r"no such table:\s*([A-Za-z0-9_]+)", error, re.IGNORECASE)
+    root = memory.get("root_path")
+    verified_missing = False
+    if root and Path(root).is_dir():
+        db_path = Path(root) / "app.db"
+        if db_path.is_file():
+            try:
+                tables = _db_tables_readonly(db_path)
+                evidence.append(f"Tables in {db_path.name}: {', '.join(tables) if tables else 'none'}")
+                if match and match.group(1) not in tables:
+                    evidence.append(f"Verified missing table in {db_path.name}: {match.group(1)}")
+                    verified_missing = True
+            except sqlite3.Error as exc:
+                evidence.append(f"Database inspection failed: {exc}")
+
+    if match and not verified_missing:
+        evidence.append(f"Reported missing table (unverified): {match.group(1)}")
+    elif any(w in error_low for w in ["database", "sql", "query", "connection refused", "sqlite", "postgres"]):
         evidence.append("Database-related error detected.")
 
     return {"database_evidence": evidence}
@@ -147,6 +173,21 @@ def git_inspector(state: PulsePilotState):
     memory = state.get("memory_context") or {}
     for commit in memory.get("recent_commits", [])[:5]:
         git_changes.append(f"Recent commit: {commit}")
+    for repo in (memory.get("repositories") or [])[:3]:
+        local_path = repo.get("local_path")
+        if not local_path or not Path(local_path).is_dir():
+            continue
+        try:
+            st = subprocess.run(
+                ["git", "-C", str(local_path), "status", "--short"],
+                capture_output=True, text=True, timeout=5, check=False,
+            )
+            if st.returncode == 0:
+                for line in st.stdout.splitlines()[:8]:
+                    if line.strip():
+                        git_changes.append(f"Repo {repo.get('name', 'git')} change: {line.rstrip()}")
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     return {"git_evidence": git_changes}
 
 
@@ -518,6 +559,60 @@ def _prepare_evidence_and_files(state: PulsePilotState) -> tuple[list[str], list
     return current_evidence, evidence, affected_files, memory, error_message
 
 
+def _build_final_result(
+    state: PulsePilotState,
+    analysis: dict,
+    evidence: list[str],
+    affected_files: list[str],
+) -> dict:
+    jev = state.get("jev_triage") or {}
+    structured_evidence = []
+    for src, items in (
+        ("log", state["log_evidence"]),
+        ("database", state["database_evidence"]),
+        ("git", state["git_evidence"]),
+        ("agentplay", state["agentplay_evidence"]),
+    ):
+        for idx, text_item in enumerate(items, start=1):
+            structured_evidence.append({
+                "evidence_id": f"{src}:{idx}",
+                "source": src,
+                "summary": text_item,
+                "status": "available",
+                "relevance": "high" if src in {"log", "database"} else "medium",
+            })
+
+    source_statuses = {
+        "log": "available" if state["log_evidence"] else "no_data",
+        "database": "available" if state["database_evidence"] else "no_data",
+        "git": "available" if state["git_evidence"] else "no_data",
+        "agentplay": "available" if state["agentplay_evidence"] else "unavailable",
+        "jev_ai": "available" if jev.get("provider") == "jev_ai" else "fallback",
+        "gemini": "available" if "gemini" in analysis["diagnosis_source"] else "fallback",
+    }
+
+    action = analysis.get("suggested_action") or ""
+    what_happened = (
+        f"Collected {len(evidence)} evidence item(s) across logs, database, git, and project memory."
+        if evidence else "No supporting evidence was collected."
+    )
+    return {
+        "result": {
+            "likely_cause": analysis["likely_cause"],
+            "confidence": analysis["confidence"],
+            "evidence": evidence,
+            "structured_evidence": structured_evidence,
+            "affected_files": affected_files,
+            "suggested_action": action or None,
+            "diagnosis_source": analysis["diagnosis_source"],
+            "what_happened": what_happened,
+            "why": analysis["likely_cause"],
+            "next_steps": [action] if action else [],
+            "evidence_source_statuses": source_statuses,
+        }
+    }
+
+
 # 7a. Gemini / LLM Deep Analyst Node
 def gemini_analyst_node(state: PulsePilotState):
     current_evidence, evidence, affected_files, memory, error_message = _prepare_evidence_and_files(state)
@@ -533,16 +628,7 @@ def gemini_analyst_node(state: PulsePilotState):
         if jev.get("provider") == "jev_ai":
             analysis["diagnosis_source"] = "langgraph_jev_heuristic"
 
-    return {
-        "result": {
-            "likely_cause": analysis["likely_cause"],
-            "confidence": analysis["confidence"],
-            "evidence": evidence,
-            "affected_files": affected_files,
-            "suggested_action": analysis["suggested_action"],
-            "diagnosis_source": analysis["diagnosis_source"],
-        }
-    }
+    return _build_final_result(state, analysis, evidence, affected_files)
 
 
 # 7b. Memory-Aware Heuristic Analyst Node
@@ -554,16 +640,7 @@ def heuristic_analyst_node(state: PulsePilotState):
     if jev.get("provider") == "jev_ai":
         analysis["diagnosis_source"] = "langgraph_jev_heuristic"
 
-    return {
-        "result": {
-            "likely_cause": analysis["likely_cause"],
-            "confidence": analysis["confidence"],
-            "evidence": evidence,
-            "affected_files": affected_files,
-            "suggested_action": analysis["suggested_action"],
-            "diagnosis_source": analysis["diagnosis_source"],
-        }
-    }
+    return _build_final_result(state, analysis, evidence, affected_files)
 
 
 # 8. Build LangGraph with Jev -> Gemini/Heuristic Conditional Routing

@@ -36,6 +36,11 @@ def ensure_sqlite_columns(target_engine=engine):
         return
     migrations = [
         ("diagnostic_reports", "feature_id", "INTEGER"),
+        ("diagnostic_reports", "what_happened", "TEXT"),
+        ("diagnostic_reports", "why", "TEXT"),
+        ("diagnostic_reports", "next_steps_json", "TEXT DEFAULT '[]'"),
+        ("diagnostic_reports", "evidence_source_statuses_json", "TEXT DEFAULT '{}'"),
+        ("diagnostic_reports", "structured_evidence_json", "TEXT DEFAULT '[]'"),
         ("file_changes", "feature_id", "INTEGER"),
         ("fixes", "decision_id", "INTEGER"),
         ("decisions", "feature_id", "INTEGER"),
